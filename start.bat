@@ -1,0 +1,9 @@
+@echo off
+echo Checking port 8080...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr :8080 ^| findstr LISTENING') do (
+    echo Killing process %%a on port 8080...
+    taskkill /F /PID %%a >nul 2>&1
+    timeout /t 2 /nobreak >nul
+)
+echo Starting backend...
+mvn spring-boot:run

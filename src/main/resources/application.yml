@@ -1,0 +1,50 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: vsp-nest-backend
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/vsp_nest
+    username: postgres
+    password: shareef123
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    date-format: yyyy-MM-dd'T'HH:mm:ss'Z'
+    time-zone: UTC
+
+app:
+  jwt:
+    secret: VSP_NEST_JWT_SECRET_KEY_CHANGE_IN_PRODUCTION_USE_ENV_VARIABLE_INSTEAD_32BYTES
+    access-token-expiration: 3600000
+    refresh-token-expiration: 604800000
+
+logging:
+  level:
+    com.vspnest: DEBUG
+    org.springframework.security: DEBUG
+  file:
+    name: logs/vsp-backend.log
