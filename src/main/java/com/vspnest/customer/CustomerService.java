@@ -33,6 +33,9 @@ import com.vspnest.settings.AppSettingsRepository;
 import com.vspnest.user.User;
 import com.vspnest.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -87,6 +90,10 @@ public class CustomerService {
                 .orElseThrow(() -> new ResourceNotFoundException("User with ID " + userId + " not found."));
     }
 
+    private Long getTenantId(User user) {
+        return user.getTenantId();
+    }
+
     @SuppressWarnings("unchecked")
     private List<AmenityItem> parseAmenities(String json) {
         if (json == null || json.isBlank()) return Collections.emptyList();
@@ -133,7 +140,7 @@ public class CustomerService {
                 .collect(Collectors.toList());
     }
 
-    private PropertyListItem toListItem(Property p, String userId) {
+    private PropertyListItem toListItem(Property p, String userId, Long tenantId) {
         List<String> rules = parseRules(p.getHouseRules());
         return PropertyListItem.builder()
                 .id(String.valueOf(p.getId()))
@@ -155,13 +162,13 @@ public class CustomerService {
                 .rating(p.getRating() != null ? p.getRating().doubleValue() : 0.0)
                 .reviewCount(p.getReviewCount())
                 .isAvailable(p.getIsAvailable())
-                .isSaved(userId != null && favoriteRepository.existsByUserIdAndPropertyId(parseId(userId, "User"), p.getId()))
+                .isSaved(userId != null && favoriteRepository.existsByUserIdAndPropertyIdAndSuperAdminId(parseId(userId, "User"), p.getId(), tenantId))
                 .build();
     }
 
-    private PropertyDetailResponse toDetailResponse(Property p, String userId) {
+    private PropertyDetailResponse toDetailResponse(Property p, String userId, Long tenantId) {
         List<String> rules = parseRules(p.getHouseRules());
-        List<CouponSummary> availableCoupons = couponRepository.findByIsActive(true).stream()
+        List<CouponSummary> availableCoupons = couponRepository.findActiveBySuperAdminId(LocalDateTime.now(), tenantId).stream()
                 .map(this::toCouponSummary)
                 .collect(Collectors.toList());
 
@@ -185,7 +192,7 @@ public class CustomerService {
                 .rating(p.getRating() != null ? p.getRating().doubleValue() : 0.0)
                 .reviewCount(p.getReviewCount())
                 .isAvailable(p.getIsAvailable())
-                .isSaved(userId != null && favoriteRepository.existsByUserIdAndPropertyId(parseId(userId, "User"), p.getId()))
+                .isSaved(userId != null && favoriteRepository.existsByUserIdAndPropertyIdAndSuperAdminId(parseId(userId, "User"), p.getId(), tenantId))
                 .houseRules(String.join("\n", rules))
                 .checkInTime(p.getCheckInTime())
                 .checkOutTime(p.getCheckOutTime())
@@ -216,7 +223,7 @@ public class CustomerService {
         if (b.getCouponId() != null) {
             couponCode = couponRepository.findById(b.getCouponId()).map(Coupon::getCode).orElse(null);
         }
-        String paymentStatus = paymentRepository.findByBookingId(b.getId()).stream()
+        String paymentStatus = paymentRepository.findByBookingIdAndSuperAdminId(b.getId(), b.getSuperAdminId()).stream()
                 .max(Comparator.comparing(Payment::getCreatedAt))
                 .map(p -> p.getPaymentStatus().name())
                 .orElse("PENDING");
@@ -308,34 +315,41 @@ public class CustomerService {
 
     // ==================== Properties ====================
 
-    public List<PropertyListItem> listProperties(String userId, String search, String state, String city, String category) {
-        return propertyRepository.findByIsActiveTrue().stream()
+    public List<PropertyListItem> listProperties(User user, String search, String state, String city, String category) {
+        Long tenantId = getTenantId(user);
+        return propertyRepository.findByIsActiveTrueAndSuperAdminId(tenantId).stream()
                 .filter(p -> search == null || search.isEmpty()
                         || p.getName().toLowerCase().contains(search.toLowerCase())
                         || (p.getLocation() != null && p.getLocation().toLowerCase().contains(search.toLowerCase())))
                 .filter(p -> state == null || state.isEmpty() || state.equals(p.getState()))
                 .filter(p -> city == null || city.isEmpty() || city.equals(p.getCity()))
                 .filter(p -> category == null || category.isEmpty() || category.equals(p.getCategory()))
-                .map(p -> toListItem(p, userId))
+                .map(p -> toListItem(p, String.valueOf(user.getId()), tenantId))
                 .collect(Collectors.toList());
     }
 
-    public PropertyDetailResponse getPropertyDetail(String id, String userId) {
+    public PropertyDetailResponse getPropertyDetail(String id, User user) {
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(parseId(id, "Property"))
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + id + " not found."));
-        return toDetailResponse(property, userId);
+        if (!property.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Property with ID " + id + " not found.");
+        }
+        return toDetailResponse(property, String.valueOf(user.getId()), tenantId);
     }
 
     // ==================== Coupons ====================
 
-    public List<CouponSummary> listCoupons() {
-        return couponRepository.findByIsActive(true).stream()
+    public List<CouponSummary> listCoupons(User user) {
+        Long tenantId = getTenantId(user);
+        return couponRepository.findActiveBySuperAdminId(LocalDateTime.now(), tenantId).stream()
                 .map(this::toCouponSummary)
                 .collect(Collectors.toList());
     }
 
-    public CouponValidateResponse validateCoupon(CouponValidateRequest request) {
-        Optional<Coupon> couponOpt = couponRepository.findByCode(request.getCode());
+    public CouponValidateResponse validateCoupon(User user, CouponValidateRequest request) {
+        Long tenantId = getTenantId(user);
+        Optional<Coupon> couponOpt = couponRepository.findByCodeAndSuperAdminId(request.getCode(), tenantId);
         if (couponOpt.isEmpty() || !Boolean.TRUE.equals(couponOpt.get().getIsActive())) {
             return CouponValidateResponse.builder()
                     .code(request.getCode()).isValid(false)
@@ -376,10 +390,14 @@ public class CustomerService {
     // ==================== Bookings ====================
 
     @Transactional
-    public BookingResponse createBooking(String userId, BookingCreateRequest request) {
-        User user = requireUser(userId);
+    public BookingResponse createBooking(User user, BookingCreateRequest request) {
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(parseId(request.getPropertyId(), "Property"))
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + request.getPropertyId() + " not found."));
+
+        if (!property.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Property with ID " + request.getPropertyId() + " not found.");
+        }
 
         if (request.getCheckInDate() == null || request.getCheckOutDate() == null) {
             throw new BadRequestException("Check-in and check-out dates are required.");
@@ -392,11 +410,11 @@ public class CustomerService {
             throw new BadRequestException("Check-out date must be after check-in date.");
         }
 
-        List<Booking> overlapping = bookingRepository.findOverlappingBookings(property.getId(), checkIn, checkOut);
+        List<Booking> overlapping = bookingRepository.findOverlappingBookings(property.getId(), checkIn, checkOut, tenantId);
         if (!overlapping.isEmpty()) {
             throw new BadRequestException("Selected dates are not available. The property is booked or blocked during this period.");
         }
-        List<CalendarBlock> overlappingBlocks = calendarBlockRepository.findOverlappingBlocks(property.getId(), checkIn, checkOut);
+        List<CalendarBlock> overlappingBlocks = calendarBlockRepository.findOverlappingBlocks(property.getId(), checkIn, checkOut, tenantId);
         if (!overlappingBlocks.isEmpty()) {
             throw new BadRequestException("Selected dates are not available. The property is booked or blocked during this period.");
         }
@@ -415,7 +433,7 @@ public class CustomerService {
         Long couponId = null;
         String couponCode = request.getCouponCode();
         if (couponCode != null && !couponCode.isEmpty()) {
-            Optional<Coupon> couponOpt = couponRepository.findByCode(couponCode);
+            Optional<Coupon> couponOpt = couponRepository.findByCodeAndSuperAdminId(couponCode, tenantId);
             if (couponOpt.isPresent()) {
                 Coupon coupon = couponOpt.get();
                 if (Boolean.TRUE.equals(coupon.getIsActive())
@@ -437,44 +455,58 @@ public class CustomerService {
                 .specialRequests(request.getSpecialRequests())
                 .couponId(couponId)
                 .discountAmount(discountAmount)
+                .superAdminId(tenantId)
                 .build();
 
         booking = bookingRepository.save(booking);
         return toBookingResponse(booking);
     }
 
-    public Map<String, Object> listMyBookings(String userId, String status, int page, int pageSize) {
-        User user = requireUser(userId);
-        List<BookingResponse> filtered = bookingRepository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+    public Map<String, Object> listMyBookings(User user, String status, int page, int pageSize) {
+        Long tenantId = getTenantId(user);
+        List<BookingResponse> filtered = bookingRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::toBookingResponse)
                 .filter(b -> status == null || status.isEmpty() || status.equalsIgnoreCase(b.getStatus()))
                 .collect(Collectors.toList());
 
         int total = filtered.size();
-        int totalPages = (int) Math.ceil((double) total / pageSize);
         int fromIndex = (page - 1) * pageSize;
         int toIndex = Math.min(fromIndex + pageSize, total);
-        List<BookingResponse> pageItems = fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex);
+
+        Page<BookingResponse> bookingPage = new PageImpl<>(
+            fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex),
+            PageRequest.of(page - 1, pageSize),
+            total
+        );
 
         Map<String, Object> result = new HashMap<>();
-        result.put("bookings", pageItems);
-        result.put("total", total);
+        result.put("bookings", bookingPage.getContent());
+        result.put("total", (int) bookingPage.getTotalElements());
         result.put("page", page);
         result.put("pageSize", pageSize);
-        result.put("totalPages", totalPages);
+        result.put("totalPages", bookingPage.getTotalPages());
         return result;
     }
 
-    public BookingResponse getBooking(String id) {
+    public BookingResponse getBooking(String id, User user) {
+        Long tenantId = getTenantId(user);
         Booking booking = bookingRepository.findById(parseId(id, "Booking"))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking with ID " + id + " not found."));
+        if (!booking.getUser().getId().equals(user.getId()) || !booking.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Booking with ID " + id + " not found.");
+        }
         return toBookingResponse(booking);
     }
 
     @Transactional
-    public Map<String, Object> cancelBooking(String id, CancelBookingRequest request) {
+    public Map<String, Object> cancelBooking(String id, CancelBookingRequest request, User user) {
+        Long tenantId = getTenantId(user);
         Booking booking = bookingRepository.findById(parseId(id, "Booking"))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking with ID " + id + " not found."));
+
+        if (!booking.getUser().getId().equals(user.getId()) || !booking.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Booking with ID " + id + " not found.");
+        }
 
         if (booking.getStatus() == Booking.BookingStatus.CANCELLED) {
             throw new BadRequestException("Booking " + id + " is already cancelled.");
@@ -486,7 +518,7 @@ public class CustomerService {
         BigDecimal refundAmount = booking.getTotalAmount();
         String now = LocalDateTime.now().format(ISO_FMT);
 
-        List<Payment> payments = paymentRepository.findByBookingId(booking.getId());
+        List<Payment> payments = paymentRepository.findByBookingIdAndSuperAdminId(booking.getId(), tenantId);
         payments.stream()
                 .max(Comparator.comparing(Payment::getCreatedAt))
                 .ifPresent(payment -> {
@@ -515,18 +547,24 @@ public class CustomerService {
 
     // ==================== Payments ====================
 
-    public PaymentResponse getPaymentForBooking(String bookingId) {
+    public PaymentResponse getPaymentForBooking(String bookingId, User user) {
+        Long tenantId = getTenantId(user);
         Long id = parseId(bookingId, "Booking");
-        Payment payment = paymentRepository.findByBookingId(id).stream()
+        Payment payment = paymentRepository.findByBookingIdAndSuperAdminId(id, tenantId).stream()
                 .max(Comparator.comparing(Payment::getCreatedAt))
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found for booking " + bookingId + "."));
         return toPaymentResponse(payment);
     }
 
     @Transactional
-    public Map<String, Object> processPayment(String bookingId, String paymentMethod) {
+    public Map<String, Object> processPayment(String bookingId, String paymentMethod, User user) {
+        Long tenantId = getTenantId(user);
         Booking booking = bookingRepository.findById(parseId(bookingId, "Booking"))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking with ID " + bookingId + " not found."));
+
+        if (!booking.getUser().getId().equals(user.getId()) || !booking.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Booking with ID " + bookingId + " not found.");
+        }
 
         String txnId = "TXN-" + String.format("%05d", new Random().nextInt(99999));
         BigDecimal amount = booking.getTotalAmount();
@@ -553,24 +591,28 @@ public class CustomerService {
 
     // ==================== Favorites ====================
 
-    public List<FavoriteResponse> listFavorites(String userId) {
-        User user = requireUser(userId);
-        return favoriteRepository.findByUserId(user.getId()).stream()
+    public List<FavoriteResponse> listFavorites(User user) {
+        Long tenantId = getTenantId(user);
+        return favoriteRepository.findByUserIdAndSuperAdminId(user.getId(), tenantId).stream()
                 .map(this::toFavoriteResponse)
                 .collect(Collectors.toList());
     }
 
     @Transactional
-    public Map<String, Object> addFavorite(String userId, String propertyId) {
-        User user = requireUser(userId);
+    public Map<String, Object> addFavorite(User user, String propertyId) {
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(parseId(propertyId, "Property"))
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + propertyId + " not found."));
 
-        if (favoriteRepository.existsByUserIdAndPropertyId(user.getId(), property.getId())) {
+        if (!property.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Property with ID " + propertyId + " not found.");
+        }
+
+        if (favoriteRepository.existsByUserIdAndPropertyIdAndSuperAdminId(user.getId(), property.getId(), tenantId)) {
             throw new BadRequestException("Property is already in your favorites.");
         }
 
-        Favorite favorite = Favorite.builder().user(user).property(property).build();
+        Favorite favorite = Favorite.builder().user(user).property(property).superAdminId(tenantId).build();
         favoriteRepository.save(favorite);
 
         Map<String, Object> result = new HashMap<>();
@@ -580,23 +622,27 @@ public class CustomerService {
     }
 
     @Transactional
-    public String removeFavorite(String userId, String propertyId) {
-        User user = requireUser(userId);
+    public String removeFavorite(User user, String propertyId) {
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(parseId(propertyId, "Property"))
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + propertyId + " not found."));
 
-        if (!favoriteRepository.existsByUserIdAndPropertyId(user.getId(), property.getId())) {
+        if (!property.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Property with ID " + propertyId + " not found.");
+        }
+
+        if (!favoriteRepository.existsByUserIdAndPropertyIdAndSuperAdminId(user.getId(), property.getId(), tenantId)) {
             throw new ResourceNotFoundException("Favorite not found for property " + propertyId + ".");
         }
-        favoriteRepository.deleteByUserIdAndPropertyId(user.getId(), property.getId());
+        favoriteRepository.deleteByUserIdAndPropertyIdAndSuperAdminId(user.getId(), property.getId(), tenantId);
         return property.getName();
     }
 
     // ==================== Profile ====================
 
-    public UserProfileResponse getProfile(String userId) {
-        User user = requireUser(userId);
-        List<Booking> bookings = bookingRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+    public UserProfileResponse getProfile(User user) {
+        Long tenantId = getTenantId(user);
+        List<Booking> bookings = bookingRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
         BigDecimal totalSpent = bookings.stream()
                 .filter(b -> b.getStatus() != Booking.BookingStatus.CANCELLED)
                 .map(Booking::getTotalAmount)
@@ -617,17 +663,15 @@ public class CustomerService {
     }
 
     @Transactional
-    public UserProfileResponse updateProfile(String userId, UserProfileUpdateRequest request) {
-        User user = requireUser(userId);
+    public UserProfileResponse updateProfile(User user, UserProfileUpdateRequest request) {
         if (request.getName() != null) user.setName(request.getName());
         if (request.getPhone() != null) user.setPhone(request.getPhone());
         userRepository.save(user);
-        return getProfile(userId);
+        return getProfile(user);
     }
 
     @Transactional
-    public void changePassword(String userId, PasswordChangeRequest request) {
-        User user = requireUser(userId);
+    public void changePassword(User user, PasswordChangeRequest request) {
         if (request.getCurrentPassword() == null || request.getNewPassword() == null) {
             throw new BadRequestException("Current password and new password are required.");
         }
@@ -643,12 +687,12 @@ public class CustomerService {
 
     // ==================== Notifications ====================
 
-    public Map<String, Object> listNotifications(String userId) {
-        User user = requireUser(userId);
-        List<NotificationResponse> notifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+    public Map<String, Object> listNotifications(User user) {
+        Long tenantId = getTenantId(user);
+        List<NotificationResponse> notifications = notificationRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::toNotificationResponse)
                 .collect(Collectors.toList());
-        long unreadCount = notificationRepository.countByUserIdAndIsReadFalse(user.getId());
+        long unreadCount = notificationRepository.countByUserIdAndIsReadFalseAndSuperAdminId(user.getId(), tenantId);
 
         Map<String, Object> result = new HashMap<>();
         result.put("notifications", notifications);
@@ -657,9 +701,9 @@ public class CustomerService {
     }
 
     @Transactional
-    public List<NotificationResponse> markNotificationsRead(String userId) {
-        User user = requireUser(userId);
-        List<Notification> notifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+    public List<NotificationResponse> markNotificationsRead(User user) {
+        Long tenantId = getTenantId(user);
+        List<Notification> notifications = notificationRepository.findByUserIdAndIsReadFalseAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
         notifications.forEach(n -> n.setIsRead(true));
         notificationRepository.saveAll(notifications);
         return notifications.stream().map(this::toNotificationResponse).collect(Collectors.toList());
@@ -667,15 +711,20 @@ public class CustomerService {
 
     // ==================== Calendar ====================
 
-    public CalendarResponse getCalendar(String propertyId, int month, int year) {
+    public CalendarResponse getCalendar(String propertyId, int month, int year, User user) {
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(parseId(propertyId, "Property"))
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + propertyId + " not found."));
+
+        if (!property.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Property with ID " + propertyId + " not found.");
+        }
 
         LocalDate start = LocalDate.of(year, month, 1);
         LocalDate end = start.withDayOfMonth(start.lengthOfMonth());
 
-        List<Booking> overlappingBookings = bookingRepository.findOverlappingBookings(property.getId(), start, end);
-        List<CalendarBlock> overlappingBlocks = calendarBlockRepository.findOverlappingBlocks(property.getId(), start, end);
+        List<Booking> overlappingBookings = bookingRepository.findOverlappingBookings(property.getId(), start, end, tenantId);
+        List<CalendarBlock> overlappingBlocks = calendarBlockRepository.findOverlappingBlocks(property.getId(), start, end, tenantId);
 
         List<String> available = new ArrayList<>();
         List<String> blocked = new ArrayList<>();
@@ -710,11 +759,10 @@ public class CustomerService {
 
     // ==================== Pricing ====================
 
-    private static final Integer APP_SETTINGS_ID = 1;
-
-    public PricingTaxRateResponse getTaxRate() {
-        AppSettings settings = appSettingsRepository.findById(APP_SETTINGS_ID)
-                .orElseThrow(() -> new IllegalStateException("AppSettings singleton row (id=1) not found."));
+    public PricingTaxRateResponse getTaxRate(User user) {
+        Long tenantId = getTenantId(user);
+        AppSettings settings = appSettingsRepository.findBySuperAdminId(tenantId)
+                .orElseThrow(() -> new IllegalStateException("AppSettings not found for tenant " + tenantId + "."));
         return PricingTaxRateResponse.builder()
                 .taxRate(settings.getTaxRate() != null ? settings.getTaxRate().intValue() : 18)
                 .taxLabel("GST")
@@ -722,21 +770,23 @@ public class CustomerService {
                 .build();
     }
 
-    public PricingDepositRateResponse getDepositRate() {
-        AppSettings settings = appSettingsRepository.findById(APP_SETTINGS_ID)
-                .orElseThrow(() -> new IllegalStateException("AppSettings singleton row (id=1) not found."));
+    public PricingDepositRateResponse getDepositRate(User user) {
+        Long tenantId = getTenantId(user);
+        AppSettings settings = appSettingsRepository.findBySuperAdminId(tenantId)
+                .orElseThrow(() -> new IllegalStateException("AppSettings not found for tenant " + tenantId + "."));
         return PricingDepositRateResponse.builder()
                 .depositRate(settings.getDepositRate() != null ? settings.getDepositRate().intValue() : 30)
                 .depositLabel("Advance Booking Deposit")
                 .build();
     }
 
-    public List<Map<String, Object>> getSeasonalRules(String propertyId) {
+    public List<Map<String, Object>> getSeasonalRules(String propertyId, User user) {
+        Long tenantId = getTenantId(user);
         List<PricingRule> rules;
         if (propertyId != null && !propertyId.isBlank()) {
-            rules = pricingRuleRepository.findByPropertyId(parseId(propertyId, "Property"));
+            rules = pricingRuleRepository.findByPropertyIdAndSuperAdminId(parseId(propertyId, "Property"), tenantId);
         } else {
-            rules = pricingRuleRepository.findAll();
+            rules = pricingRuleRepository.findByPropertyIdAndSuperAdminId(null, tenantId);
         }
         return rules.stream().map(r -> {
             Map<String, Object> map = new HashMap<>();
@@ -754,9 +804,9 @@ public class CustomerService {
 
     // ==================== Stats ====================
 
-    public Map<String, Object> getStats(String userId) {
-        User user = requireUser(userId);
-        List<Booking> userBookings = bookingRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+    public Map<String, Object> getStats(User user) {
+        Long tenantId = getTenantId(user);
+        List<Booking> userBookings = bookingRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
         int totalBookings = userBookings.size();
         int activeBookings = (int) userBookings.stream()
                 .filter(b -> b.getStatus() == Booking.BookingStatus.CONFIRMED
@@ -782,21 +832,22 @@ public class CustomerService {
         stats.put("completedStays", completedStays);
         stats.put("totalSpent", totalSpent);
         stats.put("lastBookingDate", lastBookingDate);
-        stats.put("favoritesCount", favoriteRepository.findByUserId(user.getId()).size());
+        stats.put("favoritesCount", favoriteRepository.findByUserIdAndSuperAdminId(user.getId(), tenantId).size());
         return stats;
     }
 
     // ==================== Calendar Blocks ====================
 
-    public List<Map<String, Object>> getCalendarBlocks(String propertyId, String from, String to) {
+    public List<Map<String, Object>> getCalendarBlocks(String propertyId, String from, String to, User user) {
+        Long tenantId = getTenantId(user);
         Long propId = parseId(propertyId, "Property");
         List<CalendarBlock> blocks;
         if (from != null && to != null) {
             LocalDate fromDate = LocalDate.parse(from);
             LocalDate toDate = LocalDate.parse(to);
-            blocks = calendarBlockRepository.findOverlappingBlocks(propId, fromDate, toDate);
+            blocks = calendarBlockRepository.findOverlappingBlocks(propId, fromDate, toDate, tenantId);
         } else {
-            blocks = calendarBlockRepository.findByPropertyIdOrderByStartDateAsc(propId);
+            blocks = calendarBlockRepository.findByPropertyIdAndSuperAdminIdOrderByStartDateAsc(propId, tenantId);
         }
         return blocks.stream().map(b -> {
             Map<String, Object> map = new HashMap<>();
@@ -811,12 +862,13 @@ public class CustomerService {
 
     // ==================== Availability ====================
 
-    public Map<String, Object> getAvailability(String propertyId, String from, String to) {
+    public Map<String, Object> getAvailability(String propertyId, String from, String to, User user) {
+        Long tenantId = getTenantId(user);
         Long propId = parseId(propertyId, "Property");
         LocalDate fromDate = LocalDate.parse(from);
         LocalDate toDate = LocalDate.parse(to);
 
-        List<LocalDate> blockedDates = calendarBlockRepository.findOverlappingBlocks(propId, fromDate, toDate)
+        List<LocalDate> blockedDates = calendarBlockRepository.findOverlappingBlocks(propId, fromDate, toDate, tenantId)
                 .stream()
                 .flatMap(b -> {
                     List<LocalDate> dates = new ArrayList<>();
@@ -830,7 +882,7 @@ public class CustomerService {
                 .distinct()
                 .collect(Collectors.toList());
 
-        List<LocalDate> bookedDates = bookingRepository.findOverlappingBookings(propId, fromDate, toDate)
+        List<LocalDate> bookedDates = bookingRepository.findOverlappingBookings(propId, fromDate, toDate, tenantId)
                 .stream()
                 .flatMap(b -> {
                     List<LocalDate> dates = new ArrayList<>();
@@ -867,20 +919,23 @@ public class CustomerService {
 
     // ==================== Concierge ====================
 
-    public List<ConciergeRequestResponse> listConciergeRequests(String userId) {
-        User user = requireUser(userId);
-        return conciergeRequestRepository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+    public List<ConciergeRequestResponse> listConciergeRequests(User user) {
+        Long tenantId = getTenantId(user);
+        return conciergeRequestRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::toConciergeResponse)
                 .collect(Collectors.toList());
     }
 
     @Transactional
-    public ConciergeRequestResponse createConciergeRequest(String userId, ConciergeCreateRequest request) {
-        User user = requireUser(userId);
+    public ConciergeRequestResponse createConciergeRequest(User user, ConciergeCreateRequest request) {
+        Long tenantId = getTenantId(user);
 
         Booking booking = null;
         if (request.getBookingId() != null && !request.getBookingId().isBlank()) {
             booking = bookingRepository.findById(parseId(request.getBookingId(), "Booking")).orElse(null);
+            if (booking != null && (!booking.getUser().getId().equals(user.getId()) || !booking.getSuperAdminId().equals(tenantId))) {
+                throw new ResourceNotFoundException("Booking with ID " + request.getBookingId() + " not found.");
+            }
         }
 
         ConciergeRequest.RequestType requestType;
@@ -896,7 +951,6 @@ public class CustomerService {
             try {
                 preferredDateTime = LocalDateTime.parse(request.getPreferredDateTime(), ISO_FMT);
             } catch (Exception ignored) {
-                // leave null if unparsable
             }
         }
 
@@ -907,6 +961,7 @@ public class CustomerService {
                 .description(request.getDescription())
                 .status(ConciergeRequest.RequestStatus.PENDING)
                 .preferredDateTime(preferredDateTime)
+                .superAdminId(tenantId)
                 .build();
 
         entity = conciergeRequestRepository.save(entity);
@@ -915,16 +970,20 @@ public class CustomerService {
 
     // ==================== Invoices ====================
 
-    public List<InvoiceResponse> listInvoices(String userId) {
-        User user = requireUser(userId);
-        return invoiceRepository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+    public List<InvoiceResponse> listInvoices(User user) {
+        Long tenantId = getTenantId(user);
+        return invoiceRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::toInvoiceResponse)
                 .collect(Collectors.toList());
     }
 
-    public InvoiceResponse getInvoice(String id) {
+    public InvoiceResponse getInvoice(String id, User user) {
+        Long tenantId = getTenantId(user);
         Invoice invoice = invoiceRepository.findById(parseId(id, "Invoice"))
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice with ID " + id + " not found."));
+        if (!invoice.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Invoice with ID " + id + " not found.");
+        }
         return toInvoiceResponse(invoice);
     }
 }

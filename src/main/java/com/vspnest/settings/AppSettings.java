@@ -48,6 +48,9 @@ public class AppSettings {
     @Column(name = "no_show_penalty_percent", nullable = false)
     private Integer noShowPenaltyPercent;
 
+    @Column(name = "super_admin_id")
+    private Long superAdminId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "active_property_id")
     private Property activeProperty;

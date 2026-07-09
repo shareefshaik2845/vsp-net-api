@@ -6,9 +6,11 @@ import java.util.List;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
-    List<Payment> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Payment> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<Payment> findByBookingId(Long bookingId);
+    List<Payment> findByBookingIdAndSuperAdminId(Long bookingId, Long superAdminId);
 
-    List<Payment> findByPaymentStatus(Payment.PaymentStatus status);
+    List<Payment> findByPaymentStatusAndSuperAdminId(Payment.PaymentStatus status, Long superAdminId);
+
+    List<Payment> findBySuperAdminId(Long superAdminId);
 }

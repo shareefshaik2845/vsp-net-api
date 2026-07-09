@@ -3,7 +3,6 @@ package com.vspnest.staff;
 import com.vspnest.booking.Booking;
 import com.vspnest.booking.BookingRepository;
 import com.vspnest.common.exception.ResourceNotFoundException;
-import com.vspnest.common.exception.ResourceNotFoundException;
 import com.vspnest.housekeeping.HousekeepingTask;
 import com.vspnest.housekeeping.HousekeepingTask.TaskStatus;
 import com.vspnest.housekeeping.HousekeepingTaskRepository;
@@ -20,7 +19,10 @@ import com.vspnest.staff.dto.StaffDTOs.*;
 import com.vspnest.user.User;
 import com.vspnest.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,29 +51,37 @@ public class StaffService {
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
 
+    // ==================== Tenant helpers ====================
+
+    private Long getTenantId(User user) {
+        return user.getTenantId();
+    }
+
     // ==================== Dashboard ====================
 
     @Transactional(readOnly = true)
     public DashboardResponse getDashboard(User user) {
         LocalDate today = LocalDate.now();
+        Long tenantId = getTenantId(user);
 
-        List<HousekeepingTask> allTasks = housekeepingTaskRepository.findAll();
+        List<HousekeepingTask> todayTasks = housekeepingTaskRepository.findByScheduledDateAndSuperAdminId(today, tenantId);
 
-        long pending = allTasks.stream().filter(t -> t.getStatus() == TaskStatus.PENDING).count();
-        long inProgress = allTasks.stream().filter(t -> t.getStatus() == TaskStatus.IN_PROGRESS).count();
-        long completedToday = allTasks.stream()
+        long pending = housekeepingTaskRepository.findByStatusAndSuperAdminId(TaskStatus.PENDING, tenantId).size();
+        long inProgress = housekeepingTaskRepository.findByStatusAndSuperAdminId(TaskStatus.IN_PROGRESS, tenantId).size();
+        long completedToday = todayTasks.stream()
                 .filter(t -> t.getStatus() == TaskStatus.COMPLETED)
                 .filter(t -> t.getCompletedAt() != null && t.getCompletedAt().toLocalDate().equals(today))
                 .count();
 
-        List<Booking> confirmed = bookingRepository.findByStatus(Booking.BookingStatus.CONFIRMED);
-        List<Booking> checkedIn = bookingRepository.findByStatus(Booking.BookingStatus.CHECKED_IN);
+        List<Booking> confirmed = bookingRepository.findByStatusAndSuperAdminId(Booking.BookingStatus.CONFIRMED, tenantId);
+        List<Booking> checkedIn = bookingRepository.findByStatusAndSuperAdminId(Booking.BookingStatus.CHECKED_IN, tenantId);
+
         List<CheckoutItem> checkouts = Stream.concat(confirmed.stream(), checkedIn.stream())
                 .filter(b -> b.getCheckOutDate() != null && b.getCheckOutDate().equals(today))
                 .map(this::toCheckoutItem)
                 .collect(Collectors.toList());
 
-        long todaySchedule = rosterRepository.findByShiftDate(today).size();
+        long todaySchedule = rosterRepository.findByShiftDate(today, tenantId).size();
 
         return DashboardResponse.builder()
                 .pendingTasks((int) pending)
@@ -84,24 +94,20 @@ public class StaffService {
 
     // ==================== Roster ====================
 
-    /**
-     * Roster visibility is kept team-wide (not scoped to the calling staff member),
-     * matching the previous mock's behavior of returning every shift when only a
-     * date/week filter was supplied. {@code week} is interpreted as the ISO
-     * (yyyy-MM-dd) start-of-week date and expands to a 7-day range.
-     */
     @Transactional(readOnly = true)
     public List<RosterResponse> getRoster(User user, String date, String week) {
+        Long tenantId = getTenantId(user);
         List<Roster> rosterList;
         if (date != null) {
-            rosterList = rosterRepository.findByShiftDate(LocalDate.parse(date));
+            rosterList = rosterRepository.findByShiftDate(LocalDate.parse(date), tenantId);
         } else if (week != null) {
             LocalDate weekStart = LocalDate.parse(week);
-            rosterList = rosterRepository.findByShiftDateBetween(weekStart, weekStart.plusDays(6));
+            rosterList = rosterRepository.findByShiftDateBetween(weekStart, weekStart.plusDays(6), tenantId);
         } else {
-            rosterList = rosterRepository.findAll(Sort.by(Sort.Direction.ASC, "shiftDate"));
+            rosterList = rosterRepository.findAll(Sort.by(Sort.Direction.ASC, "shiftDate")).stream()
+                    .filter(r -> r.getUser() != null && tenantId.equals(r.getUser().getTenantId()))
+                    .collect(Collectors.toList());
         }
-
         return rosterList.stream()
                 .map(this::toRosterResponse)
                 .collect(Collectors.toList());
@@ -110,22 +116,41 @@ public class StaffService {
     // ==================== Tasks ====================
 
     @Transactional(readOnly = true)
-    public List<TaskResponse> getTasks(String propertyId, String status, String date) {
+    public List<TaskResponse> getTasks(User user, String propertyId, String status, String date) {
         Long propId = propertyId != null ? Long.parseLong(propertyId) : null;
         LocalDate parsedDate = date != null ? LocalDate.parse(date) : null;
+        TaskStatus parsedStatus = status != null ? TaskStatus.valueOf(status.toUpperCase()) : null;
+        Long tenantId = getTenantId(user);
 
-        return housekeepingTaskRepository.findAll().stream()
+        Stream<HousekeepingTask> stream;
+        if (propId != null) {
+            stream = housekeepingTaskRepository.findByPropertyIdAndSuperAdminIdOrderByScheduledDateAsc(propId, tenantId).stream();
+        } else if (parsedDate != null) {
+            stream = housekeepingTaskRepository.findByScheduledDateAndSuperAdminId(parsedDate, tenantId).stream();
+        } else if (parsedStatus != null) {
+            stream = housekeepingTaskRepository.findByStatusAndSuperAdminId(parsedStatus, tenantId).stream();
+        } else {
+            stream = housekeepingTaskRepository.findBySuperAdminId(tenantId).stream()
+                    .filter(t -> t.getProperty() != null);
+        }
+
+        return stream
                 .filter(t -> propId == null || (t.getProperty() != null && propId.equals(t.getProperty().getId())))
-                .filter(t -> status == null || (t.getStatus() != null && t.getStatus().name().equalsIgnoreCase(status)))
+                .filter(t -> parsedStatus == null || (t.getStatus() != null && t.getStatus() == parsedStatus))
                 .filter(t -> parsedDate == null || parsedDate.equals(t.getScheduledDate()))
                 .map(this::toTaskResponse)
                 .collect(Collectors.toList());
     }
 
     @Transactional
-    public TaskResponse updateTask(String id, TaskUpdateRequest request) {
+    public TaskResponse updateTask(User user, String id, TaskUpdateRequest request) {
+        Long tenantId = getTenantId(user);
         HousekeepingTask task = housekeepingTaskRepository.findById(parseId(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Task with ID " + id + " not found."));
+
+        if (task.getProperty() == null || !tenantId.equals(task.getProperty().getSuperAdminId())) {
+            throw new ResourceNotFoundException("Task with ID " + id + " not found.");
+        }
 
         if (request.getStatus() != null) {
             TaskStatus newStatus = TaskStatus.valueOf(request.getStatus().toUpperCase());
@@ -143,21 +168,19 @@ public class StaffService {
     }
 
     @Transactional(readOnly = true)
-    public HousekeepingSummaryResponse getTaskSummary() {
+    public HousekeepingSummaryResponse getTaskSummary(User user) {
         LocalDate today = LocalDate.now();
+        Long tenantId = getTenantId(user);
 
-        List<HousekeepingTask> todayTasks = housekeepingTaskRepository.findByScheduledDate(today);
+        List<HousekeepingTask> todayTasks = housekeepingTaskRepository.findByScheduledDateAndSuperAdminId(today, tenantId);
 
         int totalToday = todayTasks.size();
         int completed = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.COMPLETED).count();
         int pending = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.PENDING).count();
         int inProgress = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.IN_PROGRESS).count();
 
-        // Overdue = any non-completed task (regardless of day) whose scheduled date has passed.
-        int overdue = (int) housekeepingTaskRepository.findAll().stream()
-                .filter(t -> t.getStatus() != TaskStatus.COMPLETED)
-                .filter(t -> t.getScheduledDate() != null && t.getScheduledDate().isBefore(today))
-                .count();
+        int overdue = (int) housekeepingTaskRepository.countByStatusNotAndScheduledDateBeforeAndSuperAdminId(
+                TaskStatus.COMPLETED, today, tenantId);
 
         return HousekeepingSummaryResponse.builder()
                 .totalToday(totalToday)
@@ -170,20 +193,18 @@ public class StaffService {
 
     // ==================== Notifications ====================
 
-    /**
-     * Notifications are scoped to the authenticated staff member, since the
-     * {@code Notification} entity has a mandatory (nullable=false) FK to a single user.
-     */
     @Transactional(readOnly = true)
     public List<NotificationResponse> getNotifications(User user) {
-        return notificationRepository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+        Long tenantId = getTenantId(user);
+        return notificationRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::toNotificationResponse)
                 .collect(Collectors.toList());
     }
 
     @Transactional
     public void markNotificationsRead(User user) {
-        List<Notification> unread = notificationRepository.findByUserIdAndIsReadFalseOrderByCreatedAtDesc(user.getId());
+        Long tenantId = getTenantId(user);
+        List<Notification> unread = notificationRepository.findByUserIdAndIsReadFalseAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
         unread.forEach(n -> n.setIsRead(true));
         notificationRepository.saveAll(unread);
     }
@@ -191,8 +212,9 @@ public class StaffService {
     // ==================== Properties ====================
 
     @Transactional(readOnly = true)
-    public List<StaffPropertyResponse> getProperties() {
-        List<Property> activeProperties = propertyRepository.findByIsActiveTrue();
+    public List<StaffPropertyResponse> getProperties(User user) {
+        Long tenantId = getTenantId(user);
+        List<Property> activeProperties = propertyRepository.findByIsActiveTrueAndSuperAdminId(tenantId);
 
         Long activePropertyId = appSettingsRepository.findById(APP_SETTINGS_ID)
                 .map(AppSettings::getActiveProperty)
@@ -207,11 +229,17 @@ public class StaffService {
     // ==================== Activate Property ====================
 
     @Transactional
-    public void activateProperty(String id) {
+    public void activateProperty(User user, String id) {
         Long propId = parseId(id);
+        Long tenantId = getTenantId(user);
         Property property = propertyRepository.findById(propId)
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + id + " not found."));
-        AppSettings settings = appSettingsRepository.findById(1)
+
+        if (!tenantId.equals(property.getSuperAdminId())) {
+            throw new ResourceNotFoundException("Property with ID " + id + " not found.");
+        }
+
+        AppSettings settings = appSettingsRepository.findById(APP_SETTINGS_ID)
                 .orElseThrow(() -> new ResourceNotFoundException("AppSettings not found."));
         settings.setActiveProperty(property);
         appSettingsRepository.save(settings);
@@ -220,26 +248,32 @@ public class StaffService {
     // ==================== Housekeeping Rooms ====================
 
     @Transactional(readOnly = true)
-    public List<RoomStatusResponse> getHousekeepingRooms(String propertyId) {
+    public List<RoomStatusResponse> getHousekeepingRooms(User user, String propertyId) {
+        Long tenantId = getTenantId(user);
         List<HousekeepingTask> tasks;
         if (propertyId != null) {
-            tasks = housekeepingTaskRepository.findByPropertyIdOrderByScheduledDateAsc(parseId(propertyId));
+            tasks = housekeepingTaskRepository.findByPropertyIdAndSuperAdminIdOrderByScheduledDateAsc(parseId(propertyId), tenantId);
         } else {
-            tasks = housekeepingTaskRepository.findAll();
+            tasks = housekeepingTaskRepository.findBySuperAdminId(tenantId);
         }
         return tasks.stream().map(this::toRoomStatus).collect(Collectors.toList());
     }
 
     @Transactional
-    public RoomStatusResponse updateHousekeepingStatus(String roomId, RoomStatusUpdateRequest request) {
+    public RoomStatusResponse updateHousekeepingStatus(User user, String roomId, RoomStatusUpdateRequest request) {
+        Long tenantId = getTenantId(user);
         HousekeepingTask task = housekeepingTaskRepository.findById(parseId(roomId))
                 .orElseThrow(() -> new ResourceNotFoundException("Task with ID " + roomId + " not found."));
+
+        if (task.getProperty() == null || !tenantId.equals(task.getProperty().getSuperAdminId())) {
+            throw new ResourceNotFoundException("Task with ID " + roomId + " not found.");
+        }
 
         if (request.getStatus() != null) {
             String status = request.getStatus().toUpperCase();
             if ("CLEAN".equals(status)) {
                 task.setStatus(TaskStatus.COMPLETED);
-                if (task.getCompletedAt() == null) task.setCompletedAt(java.time.LocalDateTime.now());
+                if (task.getCompletedAt() == null) task.setCompletedAt(LocalDateTime.now());
             } else if ("CLEANING".equals(status)) {
                 task.setStatus(TaskStatus.IN_PROGRESS);
             } else if ("DIRTY".equals(status)) {
@@ -249,7 +283,7 @@ public class StaffService {
             }
         }
         if (request.getAssignedStaff() != null) {
-            task.setAssignedTo(userRepository.searchUsers(request.getAssignedStaff(), null).stream()
+            task.setAssignedTo(userRepository.searchUsers(request.getAssignedStaff(), null, tenantId, Pageable.unpaged()).stream()
                     .findFirst().orElse(null));
         }
         if (request.getNotes() != null) {
@@ -259,6 +293,8 @@ public class StaffService {
         task = housekeepingTaskRepository.save(task);
         return toRoomStatus(task);
     }
+
+    // ==================== Mapping helpers ====================
 
     private RoomStatusResponse toRoomStatus(HousekeepingTask task) {
         String hkStatus;
@@ -276,8 +312,6 @@ public class StaffService {
                 .lastUpdated(task.getUpdatedAt() != null ? task.getUpdatedAt().format(ISO_FMT) : null)
                 .build();
     }
-
-    // ==================== Mapping helpers ====================
 
     private Long parseId(String id) {
         try {

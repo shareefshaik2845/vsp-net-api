@@ -44,6 +44,9 @@ public class User implements UserDetails {
     @Column(name = "is_active", nullable = false)
     private boolean isActive;
 
+    @Column(name = "super_admin_id")
+    private Long superAdminId;
+
     @Column(name = "profile_image_url")
     private String profileImageUrl;
 
@@ -95,6 +98,10 @@ public class User implements UserDetails {
     @Override
     public boolean isEnabled() {
         return isActive;
+    }
+
+    public Long getTenantId() {
+        return role == Role.SUPER_ADMIN ? id : superAdminId;
     }
 
     public String getRoleDisplayName() {

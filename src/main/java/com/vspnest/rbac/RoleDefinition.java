@@ -28,6 +28,9 @@ public class RoleDefinition {
     @Column(columnDefinition = "TEXT")
     private String description;
 
+    @Column(name = "super_admin_id")
+    private Long superAdminId;
+
     @Column(name = "is_system", nullable = false)
     private Boolean isSystem;
 

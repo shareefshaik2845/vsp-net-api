@@ -26,14 +26,14 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        if (userRepository.count() > 1) {
-            log.info("Database already fully seeded ({} users found)", userRepository.count());
+        if (userRepository.count() > 0) {
+            log.info("Database already has users, skipping seeder");
             return;
         }
 
         log.info("Seeding database with default users...");
 
-        userRepository.save(User.builder()
+        User superAdmin = userRepository.save(User.builder()
                 .name("Super Admin")
                 .email("superadmin@vspnest.com")
                 .password(passwordEncoder.encode("admin123"))
@@ -48,6 +48,7 @@ public class DataSeeder implements CommandLineRunner {
                 .password(passwordEncoder.encode("admin123"))
                 .phone("+91 99887 76655")
                 .role(Role.ADMIN)
+                .superAdminId(superAdmin.getId())
                 .isActive(true)
                 .build());
 
@@ -57,6 +58,7 @@ public class DataSeeder implements CommandLineRunner {
                 .password(passwordEncoder.encode("staff123"))
                 .phone("+91 88776 65544")
                 .role(Role.STAFF)
+                .superAdminId(superAdmin.getId())
                 .isActive(true)
                 .build());
 
@@ -66,6 +68,7 @@ public class DataSeeder implements CommandLineRunner {
                 .password(passwordEncoder.encode("accountant123"))
                 .phone("+91 77665 54433")
                 .role(Role.ACCOUNTANT)
+                .superAdminId(superAdmin.getId())
                 .isActive(true)
                 .build());
 
@@ -75,15 +78,16 @@ public class DataSeeder implements CommandLineRunner {
                 .password(passwordEncoder.encode("customer123"))
                 .phone("+91 94432 12345")
                 .role(Role.CUSTOMER)
+                .superAdminId(superAdmin.getId())
                 .isActive(true)
                 .build());
 
         log.info("Seeded {} users: superadmin, admin, staff, accountant, customer", userRepository.count());
 
-        seedRoleDefinitions();
+        seedRoleDefinitions(superAdmin.getId());
     }
 
-    private void seedRoleDefinitions() {
+    private void seedRoleDefinitions(Long superAdminId) {
         if (roleDefinitionRepository.count() > 0) {
             log.info("Role definitions already seeded ({} found)", roleDefinitionRepository.count());
             return;
@@ -96,6 +100,7 @@ public class DataSeeder implements CommandLineRunner {
                 .displayName("Super Admin")
                 .description("Full system access with all permissions")
                 .isSystem(true)
+                .superAdminId(superAdminId)
                 .permissions(allResourcesPermitAll())
                 .build());
 
@@ -104,6 +109,7 @@ public class DataSeeder implements CommandLineRunner {
                 .displayName("Admin")
                 .description("Resort and property administration")
                 .isSystem(true)
+                .superAdminId(superAdminId)
                 .permissions(adminPermissions())
                 .build());
 
@@ -112,6 +118,7 @@ public class DataSeeder implements CommandLineRunner {
                 .displayName("Staff")
                 .description("Housekeeping and concierge operations")
                 .isSystem(true)
+                .superAdminId(superAdminId)
                 .permissions(staffPermissions())
                 .build());
 
@@ -120,6 +127,7 @@ public class DataSeeder implements CommandLineRunner {
                 .displayName("Accountant")
                 .description("Financial and invoice management")
                 .isSystem(true)
+                .superAdminId(superAdminId)
                 .permissions(accountantPermissions())
                 .build());
 
@@ -128,6 +136,7 @@ public class DataSeeder implements CommandLineRunner {
                 .displayName("Customer")
                 .description("Regular end user who books stays")
                 .isSystem(true)
+                .superAdminId(superAdminId)
                 .permissions(customerPermissions())
                 .build());
 

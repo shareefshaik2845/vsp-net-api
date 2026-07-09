@@ -42,6 +42,9 @@ public class Roster {
     @Column(columnDefinition = "TEXT")
     private String notes;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

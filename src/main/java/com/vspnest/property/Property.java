@@ -48,6 +48,9 @@ public class Property {
     @Column(length = 50)
     private String category;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "price_per_night", nullable = false, precision = 10, scale = 2)
     private BigDecimal pricePerNight;
 

@@ -6,11 +6,13 @@ import java.util.List;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
-    List<Notification> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Notification> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<Notification> findByUserIdAndIsReadFalseOrderByCreatedAtDesc(Long userId);
+    List<Notification> findByUserIdAndIsReadFalseAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    long countByUserIdAndIsReadFalse(Long userId);
+    long countByUserIdAndIsReadFalseAndSuperAdminId(Long userId, Long superAdminId);
 
-    List<Notification> findAllByOrderByCreatedAtDesc();
+    List<Notification> findAllBySuperAdminIdOrderByCreatedAtDesc(Long superAdminId);
+
+    long countBySuperAdminId(Long superAdminId);
 }

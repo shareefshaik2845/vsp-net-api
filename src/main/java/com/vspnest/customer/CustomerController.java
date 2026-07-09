@@ -33,7 +33,7 @@ public class CustomerController {
             @RequestParam(value = "city", required = false) String city,
             @RequestParam(value = "category", required = false) String category) {
         return ResponseEntity.ok(
-                ApiResponse.ok(customerService.listProperties(user.getId().toString(), search, state, city, category)));
+                ApiResponse.ok(customerService.listProperties(user, search, state, city, category)));
     }
 
     @GetMapping("/properties/{id}")
@@ -41,28 +41,31 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<PropertyDetailResponse>> getProperty(
             @AuthenticationPrincipal User user,
             @PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getPropertyDetail(id, user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getPropertyDetail(id, user)));
     }
 
     // ==================== Pricing ====================
 
     @GetMapping("/pricing/tax-rate")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<PricingTaxRateResponse>> getTaxRate() {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getTaxRate()));
+    public ResponseEntity<ApiResponse<PricingTaxRateResponse>> getTaxRate(
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getTaxRate(user)));
     }
 
     @GetMapping("/pricing/deposit-rate")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<PricingDepositRateResponse>> getDepositRate() {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getDepositRate()));
+    public ResponseEntity<ApiResponse<PricingDepositRateResponse>> getDepositRate(
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getDepositRate(user)));
     }
 
     @GetMapping("/pricing/seasonal-rules")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getSeasonalRules(
+            @AuthenticationPrincipal User user,
             @RequestParam(value = "propertyId", required = false) String propertyId) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getSeasonalRules(propertyId)));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getSeasonalRules(propertyId, user)));
     }
 
     // ==================== Stats ====================
@@ -70,22 +73,24 @@ public class CustomerController {
     @GetMapping("/stats")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getStats(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getStats(user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getStats(user)));
     }
 
     // ==================== Coupons ====================
 
     @GetMapping("/coupons")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<List<CouponSummary>>> listCoupons() {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.listCoupons()));
+    public ResponseEntity<ApiResponse<List<CouponSummary>>> listCoupons(
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.listCoupons(user)));
     }
 
     @PostMapping("/coupons/validate")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<CouponValidateResponse>> validateCoupon(
+            @AuthenticationPrincipal User user,
             @Valid @RequestBody CouponValidateRequest request) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.validateCoupon(request)));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.validateCoupon(user, request)));
     }
 
     // ==================== Bookings ====================
@@ -95,7 +100,7 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<BookingResponse>> createBooking(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody BookingCreateRequest request) {
-        BookingResponse booking = customerService.createBooking(user.getId().toString(), request);
+        BookingResponse booking = customerService.createBooking(user, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(booking, "Booking confirmed! Your reservation at " + booking.getPropertyName() + " is confirmed."));
     }
@@ -107,7 +112,7 @@ public class CustomerController {
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", defaultValue = "1") int page,
             @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
-        Map<String, Object> result = customerService.listMyBookings(user.getId().toString(), status, page, pageSize);
+        Map<String, Object> result = customerService.listMyBookings(user, status, page, pageSize);
         @SuppressWarnings("unchecked")
         List<BookingResponse> bookings = (List<BookingResponse>) result.get("bookings");
         Map<String, Object> pagination = Map.of(
@@ -125,32 +130,38 @@ public class CustomerController {
 
     @GetMapping("/bookings/{id}")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<BookingResponse>> getBooking(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getBooking(id)));
+    public ResponseEntity<ApiResponse<BookingResponse>> getBooking(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getBooking(id, user)));
     }
 
     @PostMapping("/bookings/{id}/cancel")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> cancelBooking(
+            @AuthenticationPrincipal User user,
             @PathVariable String id,
             @Valid @RequestBody CancelBookingRequest request) {
-        Map<String, Object> result = customerService.cancelBooking(id, request);
+        Map<String, Object> result = customerService.cancelBooking(id, request, user);
         String message = "Your booking " + id + " has been cancelled. Full refund of ₹" + result.get("refundAmount") + " will be processed within 5-7 business days.";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
     }
 
     @GetMapping("/bookings/{id}/payment")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<PaymentResponse>> getPayment(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getPaymentForBooking(id)));
+    public ResponseEntity<ApiResponse<PaymentResponse>> getPayment(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getPaymentForBooking(id, user)));
     }
 
     @PostMapping("/bookings/{id}/payment")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> processPayment(
+            @AuthenticationPrincipal User user,
             @PathVariable String id,
             @RequestParam(value = "paymentMethod", defaultValue = "credit_card") String paymentMethod) {
-        Map<String, Object> result = customerService.processPayment(id, paymentMethod);
+        Map<String, Object> result = customerService.processPayment(id, paymentMethod, user);
         String message = "Payment successful! ₹" + result.get("amount") + " paid.";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
     }
@@ -160,7 +171,7 @@ public class CustomerController {
     @GetMapping("/favorites")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<FavoriteResponse>>> listFavorites(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.listFavorites(user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.listFavorites(user)));
     }
 
     @PostMapping("/favorites/{propertyId}")
@@ -168,8 +179,8 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> addFavorite(
             @AuthenticationPrincipal User user,
             @PathVariable String propertyId) {
-        Map<String, Object> result = customerService.addFavorite(user.getId().toString(), propertyId);
-        String propertyName = customerService.getPropertyDetail(propertyId, user.getId().toString()).getName();
+        Map<String, Object> result = customerService.addFavorite(user, propertyId);
+        String propertyName = customerService.getPropertyDetail(propertyId, user).getName();
         return ResponseEntity.ok(ApiResponse.ok(result, propertyName + " has been added to your saved resorts."));
     }
 
@@ -178,7 +189,7 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<Void>> removeFavorite(
             @AuthenticationPrincipal User user,
             @PathVariable String propertyId) {
-        String propertyName = customerService.removeFavorite(user.getId().toString(), propertyId);
+        String propertyName = customerService.removeFavorite(user, propertyId);
         return ResponseEntity.ok(
                 ApiResponse.<Void>builder()
                         .success(true)
@@ -191,7 +202,7 @@ public class CustomerController {
     @GetMapping("/profile")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getProfile(user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getProfile(user)));
     }
 
     @PutMapping("/profile")
@@ -199,7 +210,7 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<UserProfileResponse>> updateProfile(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody UserProfileUpdateRequest request) {
-        UserProfileResponse updated = customerService.updateProfile(user.getId().toString(), request);
+        UserProfileResponse updated = customerService.updateProfile(user, request);
         return ResponseEntity.ok(ApiResponse.ok(updated, "Profile updated successfully."));
     }
 
@@ -208,7 +219,7 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<Void>> changePassword(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody PasswordChangeRequest request) {
-        customerService.changePassword(user.getId().toString(), request);
+        customerService.changePassword(user, request);
         return ResponseEntity.ok(ApiResponse.ok("Password changed successfully."));
     }
 
@@ -218,7 +229,7 @@ public class CustomerController {
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<NotificationResponse>>> listNotifications(
             @AuthenticationPrincipal User user) {
-        Map<String, Object> result = customerService.listNotifications(user.getId().toString());
+        Map<String, Object> result = customerService.listNotifications(user);
         @SuppressWarnings("unchecked")
         List<NotificationResponse> notifications = (List<NotificationResponse>) result.get("notifications");
         int unreadCount = (int) result.get("unreadCount");
@@ -234,7 +245,7 @@ public class CustomerController {
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<NotificationResponse>>> markNotificationsRead(
             @AuthenticationPrincipal User user) {
-        List<NotificationResponse> updated = customerService.markNotificationsRead(user.getId().toString());
+        List<NotificationResponse> updated = customerService.markNotificationsRead(user);
         return ResponseEntity.ok(ApiResponse.ok(updated, "Notifications marked as read."));
     }
 
@@ -243,28 +254,31 @@ public class CustomerController {
     @GetMapping("/calendar")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<CalendarResponse>> getCalendar(
+            @AuthenticationPrincipal User user,
             @RequestParam("propertyId") String propertyId,
             @RequestParam("month") int month,
             @RequestParam("year") int year) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getCalendar(propertyId, month, year)));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getCalendar(propertyId, month, year, user)));
     }
 
     @GetMapping("/calendar/blocks")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getCalendarBlocks(
+            @AuthenticationPrincipal User user,
             @RequestParam("propertyId") String propertyId,
             @RequestParam(value = "from", required = false) String from,
             @RequestParam(value = "to", required = false) String to) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getCalendarBlocks(propertyId, from, to)));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getCalendarBlocks(propertyId, from, to, user)));
     }
 
     @GetMapping("/calendar/availability")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getAvailability(
+            @AuthenticationPrincipal User user,
             @RequestParam("propertyId") String propertyId,
             @RequestParam("from") String from,
             @RequestParam("to") String to) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getAvailability(propertyId, from, to)));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getAvailability(propertyId, from, to, user)));
     }
 
     // ==================== Concierge ====================
@@ -273,7 +287,7 @@ public class CustomerController {
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<ConciergeRequestResponse>>> listConciergeRequests(
             @AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.listConciergeRequests(user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.listConciergeRequests(user)));
     }
 
     @PostMapping("/concierge")
@@ -281,7 +295,7 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<ConciergeRequestResponse>> createConciergeRequest(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody ConciergeCreateRequest request) {
-        ConciergeRequestResponse created = customerService.createConciergeRequest(user.getId().toString(), request);
+        ConciergeRequestResponse created = customerService.createConciergeRequest(user, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(created, "Your request has been submitted to the concierge team."));
     }
@@ -291,12 +305,14 @@ public class CustomerController {
     @GetMapping("/invoices")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<InvoiceResponse>>> listInvoices(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.listInvoices(user.getId().toString())));
+        return ResponseEntity.ok(ApiResponse.ok(customerService.listInvoices(user)));
     }
 
     @GetMapping("/invoices/{id}")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<InvoiceResponse>> getInvoice(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.getInvoice(id)));
+    public ResponseEntity<ApiResponse<InvoiceResponse>> getInvoice(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.getInvoice(id, user)));
     }
 }
