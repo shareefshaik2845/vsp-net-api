@@ -3,6 +3,7 @@ package com.vspnest.auth;
 import com.vspnest.auth.dto.AuthResponse;
 import com.vspnest.auth.dto.LoginRequest;
 import com.vspnest.auth.dto.RefreshTokenRequest;
+import com.vspnest.auth.dto.ForgotPasswordRequest;
 import com.vspnest.auth.dto.RegisterRequest;
 import com.vspnest.common.dto.ApiResponse;
 import com.vspnest.user.User;
@@ -54,5 +55,11 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout() {
         return ResponseEntity.ok(ApiResponse.ok());
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        authService.forgotPassword(request.getEmail());
+        return ResponseEntity.ok(ApiResponse.ok("Password reset link sent if the email exists."));
     }
 }

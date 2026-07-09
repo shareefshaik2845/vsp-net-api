@@ -31,6 +31,7 @@ public class AuthResponse {
         private String roleDisplayName;
         private String profileImageUrl;
         private boolean active;
+        private Long tenantId;
         private List<PermissionInfo> permissions;
     }
 

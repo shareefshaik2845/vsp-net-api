@@ -20,6 +20,9 @@ import com.vspnest.settings.AppSettingsRepository;
 import com.vspnest.user.User;
 import com.vspnest.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,6 +50,12 @@ public class AccountantService {
     private final PropertyRepository propertyRepository;
     private final AppSettingsRepository appSettingsRepository;
 
+    // ==================== Tenant helpers ====================
+
+    private Long getTenantId(User user) {
+        return user.getTenantId();
+    }
+
     // ==================== Mapping helpers ====================
 
     private static BigDecimal nvl(BigDecimal value) {
@@ -69,21 +78,22 @@ public class AccountantService {
         }
     }
 
-    private Payment latestPaymentForBooking(Long bookingId) {
-        return paymentRepository.findByBookingId(bookingId).stream()
+    private Payment latestPaymentForBooking(Long bookingId, Long tenantId) {
+        return paymentRepository.findByBookingIdAndSuperAdminId(bookingId, tenantId).stream()
+                .filter(p -> p.getUser() != null && tenantId.equals(p.getUser().getTenantId()))
                 .max(Comparator.comparing(Payment::getCreatedAt))
                 .orElse(null);
     }
 
-    private Refund latestRefundForBooking(Long bookingId) {
-        return refundRepository.findByBookingId(bookingId).stream()
+    private Refund latestRefundForBooking(Long bookingId, Long tenantId) {
+        return refundRepository.findByBookingIdAndSuperAdminId(bookingId, tenantId).stream()
                 .max(Comparator.comparing(Refund::getCreatedAt))
                 .orElse(null);
     }
 
-    private BookingFinancialResponse mapBooking(Booking booking) {
-        Payment payment = latestPaymentForBooking(booking.getId());
-        Refund refund = latestRefundForBooking(booking.getId());
+    private BookingFinancialResponse mapBooking(Booking booking, Long tenantId) {
+        Payment payment = latestPaymentForBooking(booking.getId(), tenantId);
+        Refund refund = latestRefundForBooking(booking.getId(), tenantId);
         BigDecimal discount = nvl(booking.getDiscountAmount());
         BigDecimal net = booking.getTotalAmount().subtract(discount);
 
@@ -193,33 +203,21 @@ public class AccountantService {
         return result;
     }
 
-    /**
-     * Best-effort resolution of the acting accountant's User record from a display name,
-     * using the existing fuzzy {@code searchUsers} query. If the name is ambiguous (matches
-     * more than one user) or matches none, we deliberately leave the FK unset rather than
-     * guess incorrectly.
-     */
-    private User resolveProcessor(String processedByName) {
-        if (processedByName == null || processedByName.isBlank()) return null;
-        List<User> matches = userRepository.searchUsers(processedByName, null);
-        return matches.size() == 1 ? matches.get(0) : null;
-    }
-
     // ==================== Dashboard ====================
 
     @Transactional(readOnly = true)
-    public DashboardResponse getDashboard() {
-        List<Payment> completedPayments = paymentRepository.findAll().stream()
-                .filter(p -> p.getPaymentStatus() == Payment.PaymentStatus.COMPLETED)
-                .collect(Collectors.toList());
+    public DashboardResponse getDashboard(User user) {
+        Long tenantId = getTenantId(user);
+
+        List<Payment> completedPayments = paymentRepository.findByPaymentStatusAndSuperAdminId(
+                Payment.PaymentStatus.COMPLETED, tenantId);
 
         BigDecimal totalRevenue = completedPayments.stream()
                 .map(Payment::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        List<Refund> pendingRefunds = refundRepository.findAll().stream()
-                .filter(r -> r.getStatus() == Refund.RefundStatus.PENDING)
-                .collect(Collectors.toList());
+        List<Refund> pendingRefunds = refundRepository.findByStatusAndSuperAdminId(
+                Refund.RefundStatus.PENDING, tenantId);
 
         BigDecimal pendingPayouts = pendingRefunds.stream()
                 .map(Refund::getAmount)
@@ -253,13 +251,16 @@ public class AccountantService {
     // ==================== Properties ====================
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> getProperties() {
+    public List<Map<String, Object>> getProperties(User user) {
+        Long tenantId = getTenantId(user);
+
         Long activePropertyId = appSettingsRepository.findById(1)
                 .map(AppSettings::getActiveProperty)
                 .map(Property::getId)
                 .orElse(null);
 
-        return propertyRepository.findByIsActiveTrue().stream()
+        return propertyRepository.findByIsActiveTrueAndSuperAdminId(tenantId).stream()
+                .filter(p -> tenantId.equals(p.getSuperAdminId()))
                 .map(p -> {
                     String image = null;
                     if (p.getImages() != null && !p.getImages().isEmpty()) {
@@ -282,10 +283,14 @@ public class AccountantService {
     }
 
     @Transactional
-    public void activateProperty(String id) {
+    public void activateProperty(User user, String id) {
+        Long tenantId = getTenantId(user);
         Long propId = parseId(id);
         Property property = propertyRepository.findById(propId)
                 .orElseThrow(() -> new ResourceNotFoundException("Property with ID " + id + " not found."));
+        if (!tenantId.equals(property.getSuperAdminId())) {
+            throw new ResourceNotFoundException("Property with ID " + id + " not found.");
+        }
         AppSettings settings = appSettingsRepository.findById(1)
                 .orElseThrow(() -> new ResourceNotFoundException("AppSettings not found."));
         settings.setActiveProperty(property);
@@ -295,9 +300,11 @@ public class AccountantService {
     // ==================== Bookings ====================
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getBookings(String paymentStatus, String refundStatus, String search, int page, int pageSize) {
-        List<BookingFinancialResponse> filtered = bookingRepository.findAll().stream()
-                .map(this::mapBooking)
+    public Map<String, Object> getBookings(User user, String paymentStatus, String refundStatus, String search, int page, int pageSize) {
+        Long tenantId = getTenantId(user);
+
+        List<BookingFinancialResponse> filtered = bookingRepository.findBySuperAdminId(tenantId).stream()
+                .map(b -> mapBooking(b, tenantId))
                 .filter(b -> paymentStatus == null || paymentStatus.equalsIgnoreCase(b.getPaymentStatus()))
                 .filter(b -> refundStatus == null || refundStatus.equalsIgnoreCase(b.getRefundStatus()))
                 .filter(b -> search == null || search.isEmpty()
@@ -307,36 +314,45 @@ public class AccountantService {
                 .collect(Collectors.toList());
 
         int total = filtered.size();
-        int totalPages = (int) Math.ceil((double) total / pageSize);
         int fromIndex = (page - 1) * pageSize;
         int toIndex = Math.min(fromIndex + pageSize, total);
 
-        List<BookingFinancialResponse> pageItems = fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex);
+        Page<BookingFinancialResponse> bookingPage = new PageImpl<>(
+            fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex),
+            PageRequest.of(page - 1, pageSize),
+            total
+        );
 
         Map<String, Object> pagination = new HashMap<>();
-        pagination.put("total", total);
+        pagination.put("total", (int) bookingPage.getTotalElements());
         pagination.put("page", page);
         pagination.put("pageSize", pageSize);
-        pagination.put("totalPages", totalPages);
+        pagination.put("totalPages", bookingPage.getTotalPages());
 
         Map<String, Object> result = new HashMap<>();
-        result.put("bookings", pageItems);
+        result.put("bookings", bookingPage.getContent());
         result.put("pagination", pagination);
         return result;
     }
 
     @Transactional(readOnly = true)
-    public BookingFinancialResponse getBooking(String id) {
+    public BookingFinancialResponse getBooking(User user, String id) {
+        Long tenantId = getTenantId(user);
         Booking booking = bookingRepository.findById(parseId(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Booking with ID " + id + " not found."));
-        return mapBooking(booking);
+        if (booking.getProperty() == null || !tenantId.equals(booking.getProperty().getSuperAdminId())) {
+            throw new ResourceNotFoundException("Booking with ID " + id + " not found.");
+        }
+        return mapBooking(booking, tenantId);
     }
 
     // ==================== Invoices ====================
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getInvoices(String status, String search, int page, int pageSize) {
-        List<InvoiceResponse> filtered = invoiceRepository.findAll().stream()
+    public Map<String, Object> getInvoices(User user, String status, String search, int page, int pageSize) {
+        Long tenantId = getTenantId(user);
+
+        List<InvoiceResponse> filtered = invoiceRepository.findBySuperAdminIdOrderByCreatedAtDesc(tenantId).stream()
                 .map(this::mapInvoice)
                 .filter(inv -> status == null || status.equalsIgnoreCase(inv.getStatus()))
                 .filter(inv -> search == null || search.isEmpty()
@@ -345,17 +361,20 @@ public class AccountantService {
                 .collect(Collectors.toList());
 
         int total = filtered.size();
-        int totalPages = (int) Math.ceil((double) total / pageSize);
         int fromIndex = (page - 1) * pageSize;
         int toIndex = Math.min(fromIndex + pageSize, total);
 
-        List<InvoiceResponse> pageItems = fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex);
+        Page<InvoiceResponse> invoicePage = new PageImpl<>(
+            fromIndex >= total ? Collections.emptyList() : filtered.subList(fromIndex, toIndex),
+            PageRequest.of(page - 1, pageSize),
+            total
+        );
 
         Map<String, Object> pagination = new HashMap<>();
-        pagination.put("total", total);
+        pagination.put("total", (int) invoicePage.getTotalElements());
         pagination.put("page", page);
         pagination.put("pageSize", pageSize);
-        pagination.put("totalPages", totalPages);
+        pagination.put("totalPages", invoicePage.getTotalPages());
 
         BigDecimal totalInvoiced = filtered.stream()
                 .map(InvoiceResponse::getTotalAmount)
@@ -365,23 +384,31 @@ public class AccountantService {
         summary.put("totalInvoiced", totalInvoiced);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("invoices", pageItems);
+        result.put("invoices", invoicePage.getContent());
         result.put("pagination", pagination);
         result.put("summary", summary);
         return result;
     }
 
     @Transactional(readOnly = true)
-    public InvoiceResponse getInvoice(String id) {
+    public InvoiceResponse getInvoice(User user, String id) {
+        Long tenantId = getTenantId(user);
         Invoice invoice = invoiceRepository.findById(parseId(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice with ID " + id + " not found."));
+        if (invoice.getUser() == null || !tenantId.equals(invoice.getUser().getTenantId())) {
+            throw new ResourceNotFoundException("Invoice with ID " + id + " not found.");
+        }
         return mapInvoice(invoice);
     }
 
     @Transactional
-    public InvoiceResponse updateInvoice(String id, InvoiceUpdateRequest request) {
+    public InvoiceResponse updateInvoice(User user, String id, InvoiceUpdateRequest request) {
+        Long tenantId = getTenantId(user);
         Invoice invoice = invoiceRepository.findById(parseId(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice with ID " + id + " not found."));
+        if (invoice.getUser() == null || !tenantId.equals(invoice.getUser().getTenantId())) {
+            throw new ResourceNotFoundException("Invoice with ID " + id + " not found.");
+        }
 
         if (request.getStatus() != null) {
             invoice.setStatus(Invoice.InvoiceStatus.valueOf(request.getStatus().toUpperCase()));
@@ -397,18 +424,22 @@ public class AccountantService {
     // ==================== Refunds ====================
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getRefunds() {
-        List<RefundResponse> allRefunds = refundRepository.findAll().stream()
+    public Map<String, Object> getRefunds(User user) {
+        Long tenantId = getTenantId(user);
+
+        List<Refund> tenantRefunds = refundRepository.findBySuperAdminId(tenantId);
+
+        List<RefundResponse> allRefunds = tenantRefunds.stream()
                 .map(this::mapRefund)
                 .collect(Collectors.toList());
 
-        long pendingCount = allRefunds.stream()
-                .filter(r -> Refund.RefundStatus.PENDING.name().equals(r.getStatus()))
+        long pendingCount = tenantRefunds.stream()
+                .filter(r -> r.getStatus() == Refund.RefundStatus.PENDING)
                 .count();
 
-        BigDecimal totalObligation = allRefunds.stream()
-                .filter(r -> Refund.RefundStatus.PENDING.name().equals(r.getStatus()))
-                .map(RefundResponse::getAmount)
+        BigDecimal totalObligation = tenantRefunds.stream()
+                .filter(r -> r.getStatus() == Refund.RefundStatus.PENDING)
+                .map(Refund::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         Map<String, Object> result = new HashMap<>();
@@ -419,9 +450,15 @@ public class AccountantService {
     }
 
     @Transactional
-    public Map<String, Object> processRefund(String id, String processedBy) {
+    public Map<String, Object> processRefund(User user, String id) {
+        Long tenantId = getTenantId(user);
+
         Refund refund = refundRepository.findById(parseId(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Refund with ID " + id + " not found."));
+
+        if (refund.getUser() == null || !tenantId.equals(refund.getUser().getTenantId())) {
+            throw new ResourceNotFoundException("Refund with ID " + id + " not found.");
+        }
 
         if (refund.getStatus() != Refund.RefundStatus.PENDING) {
             throw new IllegalStateException("REFUND_ALREADY_PROCESSED");
@@ -430,14 +467,14 @@ public class AccountantService {
         LocalDateTime now = LocalDateTime.now();
         refund.setStatus(Refund.RefundStatus.PROCESSED);
         refund.setProcessedAt(now);
-        refund.setProcessedBy(resolveProcessor(processedBy));
+        refund.setProcessedBy(user);
         refund = refundRepository.save(refund);
 
         Booking booking = refund.getBooking();
         String bookingIdStr = booking != null ? String.valueOf(booking.getId()) : null;
 
         if (booking != null) {
-            Payment latestPayment = latestPaymentForBooking(booking.getId());
+            Payment latestPayment = latestPaymentForBooking(booking.getId(), tenantId);
             if (latestPayment != null) {
                 latestPayment.setPaymentStatus(Payment.PaymentStatus.REFUNDED);
                 paymentRepository.save(latestPayment);
@@ -461,7 +498,7 @@ public class AccountantService {
         processed.put("refundAmount", refund.getAmount());
         processed.put("paymentStatus", Payment.PaymentStatus.REFUNDED.name());
         processed.put("processedAt", nowStr);
-        processed.put("processedBy", processedBy);
+        processed.put("processedBy", user.getName());
 
         Map<String, Object> result = new HashMap<>();
         result.put("processed", processed);
@@ -473,21 +510,27 @@ public class AccountantService {
     // ==================== Export ====================
 
     @Transactional(readOnly = true)
-    public ExportResponse exportReport(String format, String from, String to) {
+    public ExportResponse exportReport(User user, String format, String from, String to) {
+        Long tenantId = getTenantId(user);
+
+        long recordCount = bookingRepository.countBySuperAdminId(tenantId);
+
         return ExportResponse.builder()
                 .downloadUrl("https://api.vspnest.com/exports/accountant/ledger-" + from + "-to-" + to + "." + format)
                 .format(format)
                 .generatedAt(LocalDateTime.now().format(ISO_FMT))
-                .recordCount((int) bookingRepository.count())
+                .recordCount((int) recordCount)
                 .build();
     }
 
     // ==================== Ledger Reports ====================
 
     @Transactional(readOnly = true)
-    public Map<String, Object> generateLedgerReport(String format, String propertyId, String from, String to) {
-        List<BookingFinancialResponse> bookings = bookingRepository.findAll().stream()
-                .map(this::mapBooking)
+    public Map<String, Object> generateLedgerReport(User user, String format, String propertyId, String from, String to) {
+        Long tenantId = getTenantId(user);
+
+        List<BookingFinancialResponse> bookings = bookingRepository.findBySuperAdminId(tenantId).stream()
+                .map(b -> mapBooking(b, tenantId))
                 .filter(b -> propertyId == null || propertyId.equals(b.getPropertyId()))
                 .filter(b -> from == null || (b.getCheckInDate() != null && b.getCheckInDate().compareTo(from) >= 0))
                 .filter(b -> to == null || (b.getCheckOutDate() != null && b.getCheckOutDate().compareTo(to) <= 0))
@@ -510,12 +553,16 @@ public class AccountantService {
     // ==================== Notifications ====================
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getNotifications(Long userId) {
-        List<NotificationItem> notifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+    public Map<String, Object> getNotifications(User user) {
+        Long tenantId = getTenantId(user);
+
+        List<NotificationItem> notifications = notificationRepository
+                .findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
                 .map(this::mapNotification)
                 .collect(Collectors.toList());
 
-        long unreadCount = notificationRepository.countByUserIdAndIsReadFalse(userId);
+        long unreadCount = notificationRepository
+                .findByUserIdAndIsReadFalseAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).size();
 
         Map<String, Object> result = new HashMap<>();
         result.put("notifications", notifications);
@@ -524,8 +571,12 @@ public class AccountantService {
     }
 
     @Transactional
-    public void markAllNotificationsRead(Long userId) {
-        List<Notification> notifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(userId);
+    public void markAllNotificationsRead(User user) {
+        Long tenantId = getTenantId(user);
+
+        List<Notification> notifications = notificationRepository
+                .findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
+
         for (Notification notification : notifications) {
             notification.setIsRead(true);
         }

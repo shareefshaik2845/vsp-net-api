@@ -5,6 +5,7 @@ import com.vspnest.auth.dto.AuthResponse.PermissionInfo;
 import com.vspnest.auth.dto.LoginRequest;
 import com.vspnest.auth.dto.RefreshTokenRequest;
 import com.vspnest.auth.dto.RegisterRequest;
+import com.vspnest.common.TenantSeedService;
 import com.vspnest.common.exception.BadRequestException;
 import com.vspnest.rbac.RoleDefinition;
 import com.vspnest.rbac.RoleDefinitionRepository;
@@ -34,6 +35,7 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
     private final RoleDefinitionRepository roleDefinitionRepository;
+    private final TenantSeedService tenantSeedService;
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -43,12 +45,17 @@ public class AuthService {
 
         Role role = request.getRole() != null ? request.getRole() : Role.CUSTOMER;
 
+        if (role == Role.SUPER_ADMIN) {
+            throw new BadRequestException("Use /auth/setup to create a Super Admin");
+        }
+
         User user = User.builder()
                 .name(request.getName())
                 .email(request.getEmail())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .phone(request.getPhone())
                 .role(role)
+                .superAdminId(request.getSuperAdminId())
                 .isActive(true)
                 .build();
 
@@ -59,10 +66,6 @@ public class AuthService {
 
     @Transactional
     public AuthResponse setup(RegisterRequest request) {
-        if (userRepository.countByRole(Role.SUPER_ADMIN) > 0) {
-            throw new BadRequestException("System already initialized. A Super Admin already exists.");
-        }
-
         User user = User.builder()
                 .name(request.getName())
                 .email(request.getEmail())
@@ -73,6 +76,8 @@ public class AuthService {
                 .build();
 
         user = userRepository.save(user);
+
+        tenantSeedService.seedForNewSuperAdmin(user.getId());
 
         return buildAuthResponse(user);
     }
@@ -108,13 +113,19 @@ public class AuthService {
         return buildAuthResponse(user);
     }
 
+    public void forgotPassword(String email) {
+        // TODO: Send password reset email via email service
+        // For now, silently succeed to avoid leaking user existence
+    }
+
     public AuthResponse.UserInfo getCurrentUser(User user) {
         return mapToUserInfo(user);
     }
 
     private AuthResponse buildAuthResponse(User user) {
+        Long tenantId = user.getTenantId();
         String accessToken = jwtTokenProvider.generateAccessToken(
-                user.getId(), user.getEmail(), user.getRole().name());
+                user.getId(), user.getEmail(), user.getRole().name(), tenantId);
         String refreshToken = jwtTokenProvider.generateRefreshToken(user.getId());
 
         return AuthResponse.builder()
@@ -126,7 +137,7 @@ public class AuthService {
     }
 
     private AuthResponse.UserInfo mapToUserInfo(User user) {
-        List<PermissionInfo> permissions = loadPermissions(user.getRole().name());
+        List<PermissionInfo> permissions = loadPermissions(user.getRole().name(), user.getTenantId());
         return AuthResponse.UserInfo.builder()
                 .id(user.getId())
                 .name(user.getName())
@@ -136,12 +147,14 @@ public class AuthService {
                 .roleDisplayName(user.getRoleDisplayName())
                 .profileImageUrl(user.getProfileImageUrl())
                 .active(user.isActive())
+                .tenantId(user.getTenantId())
                 .permissions(permissions)
                 .build();
     }
 
-    private List<PermissionInfo> loadPermissions(String roleName) {
+    private List<PermissionInfo> loadPermissions(String roleName, Long tenantId) {
         return roleDefinitionRepository.findById(roleName)
+                .filter(rd -> rd.getSuperAdminId() == null || rd.getSuperAdminId().equals(tenantId) || rd.getIsSystem())
                 .map(RoleDefinition::getPermissions)
                 .orElse(Collections.emptyList())
                 .stream()

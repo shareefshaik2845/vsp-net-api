@@ -60,6 +60,9 @@ public class Booking {
     @Column(name = "coupon_id")
     private Long couponId;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "discount_amount", precision = 10, scale = 2)
     private BigDecimal discountAmount;
 

@@ -55,6 +55,9 @@ public class Coupon {
     @Column(name = "valid_until", nullable = false)
     private LocalDateTime validUntil;
 
+    @Column(name = "super_admin_id")
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

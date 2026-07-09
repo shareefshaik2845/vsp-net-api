@@ -6,9 +6,11 @@ import java.util.List;
 
 public interface RefundRepository extends JpaRepository<Refund, Long> {
 
-    List<Refund> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Refund> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<Refund> findByBookingId(Long bookingId);
+    List<Refund> findByBookingIdAndSuperAdminId(Long bookingId, Long superAdminId);
 
-    List<Refund> findByStatus(Refund.RefundStatus status);
+    List<Refund> findByStatusAndSuperAdminId(Refund.RefundStatus status, Long superAdminId);
+
+    List<Refund> findBySuperAdminId(Long superAdminId);
 }

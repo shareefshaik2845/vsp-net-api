@@ -9,11 +9,15 @@ import java.util.List;
 
 public interface PropertyRepository extends JpaRepository<Property, Long> {
 
-    List<Property> findByIsActiveTrue();
+    List<Property> findByIsActiveTrueAndSuperAdminId(Long superAdminId);
 
-    List<Property> findByPropertyType(Property.PropertyType type);
+    List<Property> findByPropertyTypeAndSuperAdminId(Property.PropertyType type, Long superAdminId);
 
-    @Query("SELECT p FROM Property p WHERE p.isActive = true AND (" +
+    List<Property> findBySuperAdminId(Long superAdminId);
+
+    long countBySuperAdminId(Long superAdminId);
+
+    @Query("SELECT p FROM Property p WHERE p.superAdminId = :superAdminId AND p.isActive = true AND (" +
            "(:search IS NULL OR LOWER(p.name) LIKE LOWER(:search) " +
            "OR LOWER(p.location) LIKE LOWER(:search)) " +
            "AND (:type IS NULL OR p.propertyType = :type) " +
@@ -25,5 +29,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
             @Param("type") Property.PropertyType type,
             @Param("minPrice") BigDecimal minPrice,
             @Param("maxPrice") BigDecimal maxPrice,
-            @Param("minGuests") Integer minGuests);
+            @Param("minGuests") Integer minGuests,
+            @Param("superAdminId") Long superAdminId);
 }

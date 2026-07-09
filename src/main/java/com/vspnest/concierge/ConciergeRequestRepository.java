@@ -6,7 +6,9 @@ import java.util.List;
 
 public interface ConciergeRequestRepository extends JpaRepository<ConciergeRequest, Long> {
 
-    List<ConciergeRequest> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<ConciergeRequest> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<ConciergeRequest> findByStatus(ConciergeRequest.RequestStatus status);
+    List<ConciergeRequest> findByStatusAndSuperAdminId(ConciergeRequest.RequestStatus status, Long superAdminId);
+
+    List<ConciergeRequest> findAllBySuperAdminId(Long superAdminId);
 }

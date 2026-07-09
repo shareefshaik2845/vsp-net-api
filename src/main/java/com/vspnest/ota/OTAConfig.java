@@ -39,6 +39,9 @@ public class OTAConfig {
     @Column(name = "last_sync_at")
     private LocalDateTime lastSyncAt;
 
+    @Column(name = "super_admin_id")
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

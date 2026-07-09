@@ -44,6 +44,9 @@ public class ConciergeRequest {
     @Column(name = "preferred_date_time")
     private LocalDateTime preferredDateTime;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

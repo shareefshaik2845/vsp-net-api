@@ -6,5 +6,9 @@ import java.util.List;
 
 public interface ApprovalRequestRepository extends JpaRepository<ApprovalRequest, Long> {
 
-    List<ApprovalRequest> findByStatus(ApprovalRequest.ApprovalStatus status);
+    List<ApprovalRequest> findByStatusAndSuperAdminId(ApprovalRequest.ApprovalStatus status, Long superAdminId);
+
+    List<ApprovalRequest> findBySuperAdminId(Long superAdminId);
+
+    long countBySuperAdminId(Long superAdminId);
 }

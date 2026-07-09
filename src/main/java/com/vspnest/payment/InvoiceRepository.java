@@ -6,9 +6,13 @@ import java.util.List;
 
 public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
-    List<Invoice> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Invoice> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<Invoice> findByBookingId(Long bookingId);
+    List<Invoice> findByBookingIdAndSuperAdminId(Long bookingId, Long superAdminId);
 
-    List<Invoice> findByStatus(Invoice.InvoiceStatus status);
+    List<Invoice> findByStatusAndSuperAdminId(Invoice.InvoiceStatus status, Long superAdminId);
+
+    List<Invoice> findBySuperAdminId(Long superAdminId);
+
+    List<Invoice> findBySuperAdminIdOrderByCreatedAtDesc(Long superAdminId);
 }

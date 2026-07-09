@@ -52,6 +52,9 @@ public class HousekeepingTask {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

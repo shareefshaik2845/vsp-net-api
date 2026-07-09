@@ -6,5 +6,9 @@ import java.util.List;
 
 public interface PricingRuleRepository extends JpaRepository<PricingRule, Long> {
 
-    List<PricingRule> findByPropertyId(Long propertyId);
+    List<PricingRule> findByPropertyIdAndSuperAdminId(Long propertyId, Long superAdminId);
+
+    List<PricingRule> findBySuperAdminId(Long superAdminId);
+
+    long countBySuperAdminId(Long superAdminId);
 }

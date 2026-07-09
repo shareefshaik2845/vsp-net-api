@@ -48,6 +48,9 @@ public class Refund {
     @Column(name = "processed_at")
     private LocalDateTime processedAt;
 
+    @Column(name = "super_admin_id", nullable = false)
+    private Long superAdminId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

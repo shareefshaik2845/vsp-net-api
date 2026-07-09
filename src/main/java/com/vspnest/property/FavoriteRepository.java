@@ -7,13 +7,13 @@ import java.util.Optional;
 
 public interface FavoriteRepository extends JpaRepository<Favorite, Long> {
 
-    List<Favorite> findByUserId(Long userId);
+    List<Favorite> findByUserIdAndSuperAdminId(Long userId, Long superAdminId);
 
-    Optional<Favorite> findByUserIdAndPropertyId(Long userId, Long propertyId);
+    Optional<Favorite> findByUserIdAndPropertyIdAndSuperAdminId(Long userId, Long propertyId, Long superAdminId);
 
-    boolean existsByUserIdAndPropertyId(Long userId, Long propertyId);
+    boolean existsByUserIdAndPropertyIdAndSuperAdminId(Long userId, Long propertyId, Long superAdminId);
 
-    void deleteByUserIdAndPropertyId(Long userId, Long propertyId);
+    void deleteByUserIdAndPropertyIdAndSuperAdminId(Long userId, Long propertyId, Long superAdminId);
 
-    long countByPropertyId(Long propertyId);
+    long countByPropertyIdAndSuperAdminId(Long propertyId, Long superAdminId);
 }

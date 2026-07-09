@@ -9,25 +9,38 @@ import java.util.List;
 
 public interface BookingRepository extends JpaRepository<Booking, Long> {
 
-    List<Booking> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Booking> findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(Long userId, Long superAdminId);
 
-    List<Booking> findByPropertyIdOrderByCreatedAtDesc(Long propertyId);
+    List<Booking> findBySuperAdminId(Long superAdminId);
 
-    List<Booking> findByStatus(Booking.BookingStatus status);
+    List<Booking> findBySuperAdminIdAndPropertyId(Long superAdminId, Long propertyId);
+
+    List<Booking> findByPropertyIdAndSuperAdminIdOrderByCreatedAtDesc(Long propertyId, Long superAdminId);
+
+    List<Booking> findByStatusAndSuperAdminId(Booking.BookingStatus status, Long superAdminId);
 
     @Query("SELECT b FROM Booking b WHERE b.property.id = :propertyId " +
+           "AND b.superAdminId = :superAdminId " +
            "AND b.status IN ('CONFIRMED', 'CHECKED_IN', 'PENDING') " +
            "AND b.checkInDate <= :endDate AND b.checkOutDate >= :startDate")
     List<Booking> findOverlappingBookings(
             @Param("propertyId") Long propertyId,
             @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate);
+            @Param("endDate") LocalDate endDate,
+            @Param("superAdminId") Long superAdminId);
 
-    @Query("SELECT b FROM Booking b WHERE b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT') " +
+    @Query("SELECT b FROM Booking b WHERE b.superAdminId = :superAdminId " +
+           "AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT') " +
            "AND b.checkOutDate < :date")
-    List<Booking> findPastCheckouts(@Param("date") LocalDate date);
+    List<Booking> findPastCheckouts(@Param("date") LocalDate date, @Param("superAdminId") Long superAdminId);
 
-    long countByStatus(Booking.BookingStatus status);
+    long countByStatusAndSuperAdminId(Booking.BookingStatus status, Long superAdminId);
 
-    long countByPropertyIdAndStatus(Long propertyId, Booking.BookingStatus status);
+    long countBySuperAdminId(Long superAdminId);
+
+    @Query("SELECT COUNT(b) FROM Booking b WHERE b.property.id = :propertyId " +
+           "AND b.superAdminId = :superAdminId AND b.status = :status")
+    long countByPropertyIdAndStatus(@Param("propertyId") Long propertyId,
+                                     @Param("status") Booking.BookingStatus status,
+                                     @Param("superAdminId") Long superAdminId);
 }

@@ -35,23 +35,26 @@ public class StaffController {
 
     @GetMapping("/tasks")
     public ResponseEntity<ApiResponse<List<TaskResponse>>> getTasks(
+            @AuthenticationPrincipal User user,
             @RequestParam(required = false) String propertyId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String date) {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.getTasks(propertyId, status, date)));
+        return ResponseEntity.ok(ApiResponse.ok(staffService.getTasks(user, propertyId, status, date)));
     }
 
     @PutMapping("/tasks/{id}")
     public ResponseEntity<ApiResponse<TaskResponse>> updateTask(
+            @AuthenticationPrincipal User user,
             @PathVariable String id,
             @RequestBody TaskUpdateRequest request) {
-        TaskResponse updated = staffService.updateTask(id, request);
+        TaskResponse updated = staffService.updateTask(user, id, request);
         return ResponseEntity.ok(ApiResponse.ok(updated, "Task " + id + " updated successfully."));
     }
 
     @GetMapping("/tasks/summary")
-    public ResponseEntity<ApiResponse<HousekeepingSummaryResponse>> getTaskSummary() {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.getTaskSummary()));
+    public ResponseEntity<ApiResponse<HousekeepingSummaryResponse>> getTaskSummary(
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(ApiResponse.ok(staffService.getTaskSummary(user)));
     }
 
     @GetMapping("/notifications")
@@ -75,26 +78,31 @@ public class StaffController {
     }
 
     @PutMapping("/properties/{id}/activate")
-    public ResponseEntity<ApiResponse<Void>> activateProperty(@PathVariable String id) {
-        staffService.activateProperty(id);
+    public ResponseEntity<ApiResponse<Void>> activateProperty(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        staffService.activateProperty(user, id);
         return ResponseEntity.ok(ApiResponse.ok("Property " + id + " activated."));
     }
 
     @GetMapping("/properties")
-    public ResponseEntity<ApiResponse<List<StaffPropertyResponse>>> getProperties() {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.getProperties()));
+    public ResponseEntity<ApiResponse<List<StaffPropertyResponse>>> getProperties(
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(ApiResponse.ok(staffService.getProperties(user)));
     }
 
     @GetMapping("/rooms/housekeeping")
     public ResponseEntity<ApiResponse<List<RoomStatusResponse>>> getHousekeepingRooms(
+            @AuthenticationPrincipal User user,
             @RequestParam(required = false) String propertyId) {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.getHousekeepingRooms(propertyId)));
+        return ResponseEntity.ok(ApiResponse.ok(staffService.getHousekeepingRooms(user, propertyId)));
     }
 
     @PutMapping("/rooms/{id}/housekeeping")
     public ResponseEntity<ApiResponse<RoomStatusResponse>> updateHousekeepingStatus(
+            @AuthenticationPrincipal User user,
             @PathVariable String id,
             @RequestBody RoomStatusUpdateRequest request) {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.updateHousekeepingStatus(id, request)));
+        return ResponseEntity.ok(ApiResponse.ok(staffService.updateHousekeepingStatus(user, id, request)));
     }
 }
