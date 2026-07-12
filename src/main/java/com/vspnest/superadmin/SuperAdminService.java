@@ -693,7 +693,7 @@ public class SuperAdminService {
         }
 
         if (targetUser.getRole() == Role.SUPER_ADMIN) {
-            long superAdminCount = userRepository.countBySuperAdminId(tenantId);
+            long superAdminCount = userRepository.countByRoleAndSuperAdminId(Role.SUPER_ADMIN, tenantId);
             if (superAdminCount <= 1) {
                 throw new BadRequestException("LAST_SUPER_ADMIN");
             }
