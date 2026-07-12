@@ -567,7 +567,7 @@ public class SuperAdminService {
     public Map<String, Object> getUsers(User user, String role, String status, String search, int page, int pageSize) {
         Long tenantId = getTenantId(user);
         Role roleEnum = role != null ? apiStringToRole(role) : null;
-        String searchPattern = (search != null && !search.isEmpty()) ? "%" + search + "%" : null;
+        String searchPattern = (search != null && !search.isEmpty()) ? "%" + search.toLowerCase() + "%" : null;
 
         Pageable pageable = PageRequest.of(page - 1, pageSize);
         Page<User> usersPage = userRepository.searchUsers(searchPattern, roleEnum, tenantId, pageable);
@@ -829,37 +829,50 @@ public class SuperAdminService {
 
     public List<RoleResponse> getRoles(User user) {
         Long tenantId = getTenantId(user);
-        return roleDefinitionRepository.findAllBySuperAdminId(tenantId).stream()
+        return roleDefinitionRepository.findAll().stream()
+                .filter(r -> tenantId.equals(r.getSuperAdminId()) || Boolean.TRUE.equals(r.getIsSystem()))
                 .map(this::toRoleResponse)
                 .collect(Collectors.toList());
     }
 
     public RoleResponse getRole(User user, String id) {
-        Long tenantId = getTenantId(user);
         RoleDefinition role = roleDefinitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role", "id", id));
-        if (!tenantId.equals(role.getSuperAdminId())) {
-            throw new AccessDeniedException("Role does not belong to this tenant");
+        if (!Boolean.TRUE.equals(role.getIsSystem())) {
+            Long tenantId = getTenantId(user);
+            if (!tenantId.equals(role.getSuperAdminId())) {
+                throw new AccessDeniedException("Role does not belong to this tenant");
+            }
         }
         return toRoleResponse(role);
     }
 
     @Transactional
     public Map<String, Object> updateRole(User user, String id, RoleUpdateRequest request) {
-        Long tenantId = getTenantId(user);
         RoleDefinition role = roleDefinitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role", "id", id));
 
-        if (!tenantId.equals(role.getSuperAdminId())) {
-            throw new AccessDeniedException("Role does not belong to this tenant");
+        boolean isSystem = Boolean.TRUE.equals(role.getIsSystem());
+
+        if (!isSystem) {
+            Long tenantId = getTenantId(user);
+            if (!tenantId.equals(role.getSuperAdminId())) {
+                throw new AccessDeniedException("Role does not belong to this tenant");
+            }
         }
 
-        if (Boolean.TRUE.equals(role.getIsSystem())) {
-            throw new BadRequestException("SYSTEM_ROLE_LOCKED");
+        if (isSystem) {
+            if (request.getDisplayName() != null) {
+                throw new BadRequestException("Cannot change display name of system role");
+            }
+            if (request.getDescription() != null) {
+                throw new BadRequestException("Cannot change description of system role");
+            }
+        } else {
+            if (request.getDisplayName() != null) role.setDisplayName(request.getDisplayName());
+            if (request.getDescription() != null) role.setDescription(request.getDescription());
         }
 
-        if (request.getDisplayName() != null) role.setDisplayName(request.getDisplayName());
-        if (request.getDescription() != null) role.setDescription(request.getDescription());
         if (request.getPermissions() != null) {
             role.getPermissions().clear();
             for (PermissionItem item : request.getPermissions()) {
@@ -1014,6 +1027,7 @@ public class SuperAdminService {
     // ==================== Helpers ====================
 
     private String getRoleLabel(String role) {
+        if (role == null) return "";
         switch (role) {
             case "superAdmin": return "Super Administrator";
             case "admin": return "Administrator";
