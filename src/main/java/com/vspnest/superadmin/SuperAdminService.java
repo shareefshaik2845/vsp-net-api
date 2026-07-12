@@ -861,16 +861,21 @@ public class SuperAdminService {
             }
         }
 
+        String dn = request.getDisplayName();
+        String desc = request.getDescription();
+        boolean hasDn = dn != null && !dn.isBlank();
+        boolean hasDesc = desc != null && !desc.isBlank();
+
         if (isSystem) {
-            if (request.getDisplayName() != null) {
+            if (hasDn) {
                 throw new BadRequestException("Cannot change display name of system role");
             }
-            if (request.getDescription() != null) {
+            if (hasDesc) {
                 throw new BadRequestException("Cannot change description of system role");
             }
         } else {
-            if (request.getDisplayName() != null) role.setDisplayName(request.getDisplayName());
-            if (request.getDescription() != null) role.setDescription(request.getDescription());
+            if (hasDn) role.setDisplayName(dn);
+            if (hasDesc) role.setDescription(desc);
         }
 
         if (request.getPermissions() != null) {
