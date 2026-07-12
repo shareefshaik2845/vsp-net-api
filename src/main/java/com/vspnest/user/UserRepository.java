@@ -22,8 +22,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<User> findBySuperAdminId(Long superAdminId);
 
     @Query("SELECT u FROM User u WHERE u.superAdminId = :superAdminId AND " +
-           "(:search IS NULL OR LOWER(u.name) LIKE LOWER(:search) " +
-           "OR LOWER(u.email) LIKE LOWER(:search)) " +
+           "(:search IS NULL OR LOWER(u.name) LIKE :search " +
+           "OR LOWER(u.email) LIKE :search) " +
            "AND (:role IS NULL OR u.role = :role)")
     Page<User> searchUsers(@Param("search") String search, @Param("role") Role role, @Param("superAdminId") Long superAdminId, Pageable pageable);
 
