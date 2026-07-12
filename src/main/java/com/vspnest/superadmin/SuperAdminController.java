@@ -316,6 +316,7 @@ public class SuperAdminController {
         return ResponseEntity.ok(ApiResponse.ok(superAdminService.getRole(user, id)));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/roles/{id}")
     public ResponseEntity<ApiResponse<RoleResponse>> updateRole(
             @AuthenticationPrincipal User user,
