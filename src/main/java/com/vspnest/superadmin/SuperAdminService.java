@@ -11,25 +11,33 @@ import com.vspnest.booking.BookingRepository;
 import com.vspnest.booking.CalendarBlockRepository;
 import com.vspnest.common.exception.BadRequestException;
 import com.vspnest.common.exception.ResourceNotFoundException;
+import com.vspnest.concierge.ConciergeRequestRepository;
 import com.vspnest.coupon.CouponRepository;
 import com.vspnest.housekeeping.HousekeepingTaskRepository;
 import com.vspnest.notification.Notification;
 import com.vspnest.notification.NotificationRepository;
 import com.vspnest.ota.OTAConfigRepository;
+import com.vspnest.payment.InvoiceRepository;
+import com.vspnest.payment.PaymentRepository;
+import com.vspnest.payment.RefundRepository;
 import com.vspnest.pricing.PricingRuleRepository;
+import com.vspnest.property.FavoriteRepository;
 import com.vspnest.property.Property;
 import com.vspnest.property.PropertyImage;
 import com.vspnest.property.PropertyRepository;
+import com.vspnest.roster.RosterRepository;
 import com.vspnest.rbac.RoleDefinition;
 import com.vspnest.rbac.RoleDefinitionRepository;
 import com.vspnest.rbac.RolePermission;
 import com.vspnest.settings.AppSettings;
 import com.vspnest.settings.AppSettingsRepository;
+import com.vspnest.storage.FileStorageService;
 import com.vspnest.superadmin.dto.*;
 import com.vspnest.user.Role;
 import com.vspnest.user.User;
 import com.vspnest.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -66,8 +74,15 @@ public class SuperAdminService {
     private final OTAConfigRepository otaConfigRepository;
     private final HousekeepingTaskRepository housekeepingTaskRepository;
     private final NotificationRepository notificationRepository;
+    private final PaymentRepository paymentRepository;
+    private final InvoiceRepository invoiceRepository;
+    private final RefundRepository refundRepository;
+    private final ConciergeRequestRepository conciergeRequestRepository;
+    private final RosterRepository rosterRepository;
+    private final FavoriteRepository favoriteRepository;
 
     private final PasswordEncoder passwordEncoder;
+    private final FileStorageService fileStorageService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -242,7 +257,39 @@ public class SuperAdminService {
 
     @Transactional
     public void factoryReset(User user) {
-        approvalRequestRepository.deleteAll();
+        Long tenantId = getTenantId(user);
+
+        propertyRepository.findBySuperAdminId(tenantId).forEach(p -> {
+            if (p.getImages() != null) {
+                p.getImages().forEach(img -> fileStorageService.delete(img.getImageUrl()));
+            }
+        });
+
+        favoriteRepository.deleteAll();
+        conciergeRequestRepository.deleteAll();
+        rosterRepository.deleteAll();
+        notificationRepository.deleteAll();
+        paymentRepository.deleteAll();
+        invoiceRepository.deleteAll();
+        refundRepository.deleteAll();
+        bookingRepository.findBySuperAdminId(tenantId).forEach(b -> bookingRepository.delete(b));
+        calendarBlockRepository.deleteAll();
+        couponRepository.findBySuperAdminId(tenantId).forEach(c -> couponRepository.delete(c));
+        pricingRuleRepository.deleteAll();
+        otaConfigRepository.deleteAll();
+        approvalRequestRepository.findBySuperAdminId(tenantId).forEach(a -> approvalRequestRepository.delete(a));
+        auditLogRepository.deleteAll();
+        housekeepingTaskRepository.deleteAll();
+        propertyRepository.findBySuperAdminId(tenantId).forEach(p -> propertyRepository.delete(p));
+        roleDefinitionRepository.findAllBySuperAdminId(tenantId).forEach(r -> roleDefinitionRepository.delete(r));
+        appSettingsRepository.findBySuperAdminId(tenantId).ifPresent(s -> appSettingsRepository.delete(s));
+
+        List<User> tenantUsers = userRepository.findBySuperAdminId(tenantId);
+        tenantUsers.forEach(u -> {
+            if (u.getRole() != Role.SUPER_ADMIN) {
+                userRepository.delete(u);
+            }
+        });
     }
 
     public SchemaResponse getSchema(User user) {
@@ -292,23 +339,25 @@ public class SuperAdminService {
 
     // ==================== Properties - Image Upload ====================
 
-    public ImageUploadResponse uploadImage(User user, String filename, long size, String mimeType) {
+    public ImageUploadResponse uploadImage(User user, MultipartFile file) {
+        String url = fileStorageService.store(file, "temp");
         return ImageUploadResponse.builder()
-                .url("https://api.vspnest.com/uploads/temp/" + filename)
-                .filename(filename)
-                .size(size)
-                .mimeType(mimeType)
+                .url(url)
+                .filename(file.getOriginalFilename())
+                .size(file.getSize())
+                .mimeType(file.getContentType())
                 .build();
     }
 
-    public List<ImageUploadResponse> uploadGallery(User user, String[] filenames, long[] sizes, String[] mimeTypes) {
+    public List<ImageUploadResponse> uploadGallery(User user, MultipartFile[] files) {
         List<ImageUploadResponse> result = new ArrayList<>();
-        for (int i = 0; i < filenames.length; i++) {
+        for (MultipartFile file : files) {
+            String url = fileStorageService.store(file, "temp");
             result.add(ImageUploadResponse.builder()
-                    .url("https://api.vspnest.com/uploads/temp/" + filenames[i])
-                    .filename(filenames[i])
-                    .size(sizes[i])
-                    .mimeType(mimeTypes[i])
+                    .url(url)
+                    .filename(file.getOriginalFilename())
+                    .size(file.getSize())
+                    .mimeType(file.getContentType())
                     .build());
         }
         return result;
@@ -337,7 +386,7 @@ public class SuperAdminService {
     public PropertyResponse createProperty(User user, String name, String tagline, String description, String location,
                                            String state, String city, BigDecimal basePriceWeekday,
                                            BigDecimal basePriceWeekend, BigDecimal extraGuestCharge,
-                                           BigDecimal cleaningFee, String imageFilename, String[] galleryFilenames,
+                                           BigDecimal cleaningFee, MultipartFile image, MultipartFile[] gallery,
                                            String amenitiesJson, String rulesJson) {
 
         List<AmenityItem> amenityList = parseAmenities(amenitiesJson);
@@ -369,25 +418,30 @@ public class SuperAdminService {
 
         property = propertyRepository.save(property);
 
+        String subdir = "properties/" + property.getId();
         List<PropertyImage> images = new ArrayList<>();
-        if (imageFilename != null) {
+        if (image != null && !image.isEmpty()) {
+            String url = fileStorageService.store(image, subdir);
             images.add(PropertyImage.builder()
                     .property(property)
-                    .imageUrl("https://api.vspnest.com/uploads/properties/" + property.getId() + "/" + imageFilename)
+                    .imageUrl(url)
                     .isPrimary(true)
                     .sortOrder(0)
                     .build());
         }
 
-        if (galleryFilenames != null) {
+        if (gallery != null) {
             int sortOrder = 1;
-            for (String galleryFilename : galleryFilenames) {
-                images.add(PropertyImage.builder()
+            for (MultipartFile file : gallery) {
+                if (file != null && !file.isEmpty()) {
+                    String url = fileStorageService.store(file, subdir);
+                    images.add(PropertyImage.builder()
                             .property(property)
-                            .imageUrl("https://api.vspnest.com/uploads/properties/" + property.getId() + "/" + galleryFilename)
+                            .imageUrl(url)
                             .isPrimary(false)
                             .sortOrder(sortOrder++)
                             .build());
+                }
             }
         }
 
@@ -402,7 +456,7 @@ public class SuperAdminService {
                                            String location, String state, String city,
                                            BigDecimal basePriceWeekday, BigDecimal basePriceWeekend,
                                            BigDecimal extraGuestCharge, BigDecimal cleaningFee,
-                                           String imageFilename, String[] galleryFilenames,
+                                           MultipartFile image, MultipartFile[] gallery,
                                            String amenitiesJson, String rulesJson,
                                            String galleryUrlsToRemoveJson) {
 
@@ -428,39 +482,49 @@ public class SuperAdminService {
                 ? new ArrayList<>(property.getImages())
                 : new ArrayList<>();
 
-        if (imageFilename != null) {
-            for (PropertyImage image : images) {
-                if (Boolean.TRUE.equals(image.getIsPrimary())) {
-                    image.setIsPrimary(false);
+        String subdir = "properties/" + property.getId();
+
+        if (image != null && !image.isEmpty()) {
+            for (PropertyImage existing : images) {
+                if (Boolean.TRUE.equals(existing.getIsPrimary())) {
+                    fileStorageService.delete(existing.getImageUrl());
                 }
             }
+            images.removeIf(img -> Boolean.TRUE.equals(img.getIsPrimary()));
+            String url = fileStorageService.store(image, subdir);
             images.add(PropertyImage.builder()
                     .property(property)
-                    .imageUrl("https://api.vspnest.com/uploads/properties/" + property.getId() + "/" + imageFilename)
+                    .imageUrl(url)
                     .isPrimary(true)
                     .sortOrder(0)
                     .build());
         }
 
-        if (galleryFilenames != null) {
+        if (gallery != null) {
             int nextSortOrder = images.stream()
-                    .mapToInt(image -> image.getSortOrder() != null ? image.getSortOrder() : 0)
+                    .mapToInt(img -> img.getSortOrder() != null ? img.getSortOrder() : 0)
                     .max()
                     .orElse(0) + 1;
-            for (String galleryFilename : galleryFilenames) {
-                images.add(PropertyImage.builder()
-                        .property(property)
-                        .imageUrl("https://api.vspnest.com/uploads/properties/" + property.getId() + "/" + galleryFilename)
-                        .isPrimary(false)
-                        .sortOrder(nextSortOrder++)
-                        .build());
+            for (MultipartFile file : gallery) {
+                if (file != null && !file.isEmpty()) {
+                    String url = fileStorageService.store(file, subdir);
+                    images.add(PropertyImage.builder()
+                            .property(property)
+                            .imageUrl(url)
+                            .isPrimary(false)
+                            .sortOrder(nextSortOrder++)
+                            .build());
+                }
             }
         }
 
         if (galleryUrlsToRemoveJson != null) {
             try {
                 List<String> removeUrls = objectMapper.readValue(galleryUrlsToRemoveJson, new TypeReference<List<String>>() {});
-                images.removeIf(image -> removeUrls.contains(image.getImageUrl()));
+                for (String removeUrl : removeUrls) {
+                    fileStorageService.delete(removeUrl);
+                }
+                images.removeIf(img -> removeUrls.contains(img.getImageUrl()));
             } catch (Exception ignored) {
             }
         }
@@ -593,6 +657,9 @@ public class SuperAdminService {
     @Transactional
     public Map<String, Object> createUser(User user, String name, String email, String password, String phone,
                                           String role, String status) {
+        if (password == null || password.length() < 6) {
+            throw new BadRequestException("Password must be at least 6 characters.");
+        }
         if (userRepository.existsByEmail(email)) {
             throw new BadRequestException("A user with this email already exists.");
         }
@@ -838,7 +905,7 @@ public class SuperAdminService {
     public RoleResponse getRole(User user, String id) {
         RoleDefinition role = roleDefinitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role", "id", id));
-        if (!Boolean.TRUE.equals(role.getIsSystem())) {
+        if (!Boolean.TRUE.equals(role.getIsSystem()) && role.getSuperAdminId() != null) {
             Long tenantId = getTenantId(user);
             if (!tenantId.equals(role.getSuperAdminId())) {
                 throw new AccessDeniedException("Role does not belong to this tenant");
@@ -854,7 +921,7 @@ public class SuperAdminService {
 
         boolean isSystem = Boolean.TRUE.equals(role.getIsSystem());
 
-        if (!isSystem) {
+        if (!isSystem && role.getSuperAdminId() != null) {
             Long tenantId = getTenantId(user);
             if (!tenantId.equals(role.getSuperAdminId())) {
                 throw new AccessDeniedException("Role does not belong to this tenant");
