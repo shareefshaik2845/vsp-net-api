@@ -78,25 +78,13 @@ public class SuperAdminController {
 
     @PostMapping(value = "/properties/upload-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<ImageUploadResponse>> uploadImage(@AuthenticationPrincipal User user, @RequestPart("file") MultipartFile file) {
-        String filename = file.getOriginalFilename();
-        ImageUploadResponse response = superAdminService.uploadImage(user,
-                filename != null ? filename : "upload.jpg",
-                file.getSize(),
-                file.getContentType() != null ? file.getContentType() : "image/jpeg");
+        ImageUploadResponse response = superAdminService.uploadImage(user, file);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
     @PostMapping(value = "/properties/upload-gallery", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<List<ImageUploadResponse>>> uploadGallery(@AuthenticationPrincipal User user, @RequestPart("files[]") MultipartFile[] files) {
-        String[] filenames = new String[files.length];
-        long[] sizes = new long[files.length];
-        String[] mimeTypes = new String[files.length];
-        for (int i = 0; i < files.length; i++) {
-            filenames[i] = files[i].getOriginalFilename() != null ? files[i].getOriginalFilename() : "upload_" + i + ".jpg";
-            sizes[i] = files[i].getSize();
-            mimeTypes[i] = files[i].getContentType() != null ? files[i].getContentType() : "image/jpeg";
-        }
-        return ResponseEntity.ok(ApiResponse.ok(superAdminService.uploadGallery(user, filenames, sizes, mimeTypes)));
+        return ResponseEntity.ok(ApiResponse.ok(superAdminService.uploadGallery(user, files)));
     }
 
     // ==================== Properties CRUD ====================
@@ -124,18 +112,9 @@ public class SuperAdminController {
             @RequestParam("amenities") String amenities,
             @RequestParam("rules") String rules) {
 
-        String imageFilename = image != null && image.getOriginalFilename() != null ? image.getOriginalFilename() : null;
-        String[] galleryFilenames = null;
-        if (gallery != null) {
-            galleryFilenames = new String[gallery.length];
-            for (int i = 0; i < gallery.length; i++) {
-                galleryFilenames[i] = gallery[i].getOriginalFilename() != null ? gallery[i].getOriginalFilename() : "gallery_" + i + ".jpg";
-            }
-        }
-
         PropertyResponse created = superAdminService.createProperty(user, name, tagline, description,
                 location, state, city, basePriceWeekday, basePriceWeekend, extraGuestCharge, cleaningFee,
-                imageFilename, galleryFilenames, amenities, rules);
+                image, gallery, amenities, rules);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(created,
@@ -167,18 +146,9 @@ public class SuperAdminController {
             @RequestParam(value = "amenities", required = false) String amenities,
             @RequestParam(value = "rules", required = false) String rules) {
 
-        String imageFilename = image != null ? image.getOriginalFilename() : null;
-        String[] galleryFilenames = null;
-        if (gallery != null) {
-            galleryFilenames = new String[gallery.length];
-            for (int i = 0; i < gallery.length; i++) {
-                galleryFilenames[i] = gallery[i].getOriginalFilename();
-            }
-        }
-
         PropertyResponse updated = superAdminService.updateProperty(user, id, name, tagline, description,
                 location, state, city, basePriceWeekday, basePriceWeekend, extraGuestCharge, cleaningFee,
-                imageFilename, galleryFilenames, amenities, rules, galleryUrlsToRemove);
+                image, gallery, amenities, rules, galleryUrlsToRemove);
 
         return ResponseEntity.ok(ApiResponse.ok(updated, "Property " + id + " updated successfully"));
     }
@@ -316,7 +286,6 @@ public class SuperAdminController {
         return ResponseEntity.ok(ApiResponse.ok(superAdminService.getRole(user, id)));
     }
 
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/roles/{id}")
     public ResponseEntity<ApiResponse<RoleResponse>> updateRole(
             @AuthenticationPrincipal User user,
