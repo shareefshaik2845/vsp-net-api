@@ -1162,6 +1162,9 @@ public class SuperAdminService {
                     map.put("propertyName", b.getProperty().getName());
                     map.put("guestName", b.getUser().getName());
                     map.put("guestEmail", b.getUser().getEmail());
+                    map.put("guestPhone", b.getUser().getPhone());
+                    map.put("otaPlatform", b.getOtaPlatform());
+                    map.put("specialRequests", b.getSpecialRequests());
                     map.put("checkInDate", b.getCheckInDate() != null ? b.getCheckInDate().format(DATE_FMT) : null);
                     map.put("checkOutDate", b.getCheckOutDate() != null ? b.getCheckOutDate().format(DATE_FMT) : null);
                     map.put("guestsCount", b.getGuestsCount());

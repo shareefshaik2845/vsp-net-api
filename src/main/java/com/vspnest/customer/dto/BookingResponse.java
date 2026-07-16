@@ -16,6 +16,9 @@ public class BookingResponse {
     private String propertyId;
     private String propertyName;
     private String propertyImage;
+    private String guestName;
+    private String guestEmail;
+    private String guestPhone;
     private String checkInDate;
     private String checkOutDate;
     private Integer guestsCount;
@@ -24,6 +27,7 @@ public class BookingResponse {
     private String specialRequests;
     private BigDecimal discountAmount;
     private String couponCode;
+    private String otaPlatform;
     private String createdAt;
     private String updatedAt;
     private String paymentStatus;

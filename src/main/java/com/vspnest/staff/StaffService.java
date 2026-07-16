@@ -168,19 +168,35 @@ public class StaffService {
     }
 
     @Transactional(readOnly = true)
-    public HousekeepingSummaryResponse getTaskSummary(User user) {
+    public HousekeepingSummaryResponse getTaskSummary(User user, String propertyId) {
         LocalDate today = LocalDate.now();
         Long tenantId = getTenantId(user);
 
         List<HousekeepingTask> todayTasks = housekeepingTaskRepository.findByScheduledDateAndSuperAdminId(today, tenantId);
+
+        if (propertyId != null) {
+            Long propId = Long.parseLong(propertyId);
+            todayTasks = todayTasks.stream()
+                    .filter(t -> t.getProperty() != null && t.getProperty().getId().equals(propId))
+                    .collect(Collectors.toList());
+        }
 
         int totalToday = todayTasks.size();
         int completed = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.COMPLETED).count();
         int pending = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.PENDING).count();
         int inProgress = (int) todayTasks.stream().filter(t -> t.getStatus() == TaskStatus.IN_PROGRESS).count();
 
-        int overdue = (int) housekeepingTaskRepository.countByStatusNotAndScheduledDateBeforeAndSuperAdminId(
-                TaskStatus.COMPLETED, today, tenantId);
+        int overdue;
+        if (propertyId != null) {
+            Long propId = Long.parseLong(propertyId);
+            overdue = (int) housekeepingTaskRepository.findByScheduledDateAndSuperAdminId(today, tenantId).stream()
+                    .filter(t -> t.getStatus() != TaskStatus.COMPLETED
+                            && t.getProperty() != null && t.getProperty().getId().equals(propId))
+                    .count();
+        } else {
+            overdue = (int) housekeepingTaskRepository.countByStatusNotAndScheduledDateBeforeAndSuperAdminId(
+                    TaskStatus.COMPLETED, today, tenantId);
+        }
 
         return HousekeepingSummaryResponse.builder()
                 .totalToday(totalToday)
