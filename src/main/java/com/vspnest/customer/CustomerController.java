@@ -160,7 +160,8 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> processPayment(
             @AuthenticationPrincipal User user,
             @PathVariable String id,
-            @RequestParam(value = "paymentMethod", defaultValue = "credit_card") String paymentMethod) {
+            @RequestBody Map<String, String> body) {
+        String paymentMethod = body.getOrDefault("paymentMethod", "credit_card");
         Map<String, Object> result = customerService.processPayment(id, paymentMethod, user);
         String message = "Payment successful! ₹" + result.get("amount") + " paid.";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
@@ -241,6 +242,15 @@ public class CustomerController {
                         .build());
     }
 
+    @PutMapping("/notifications/{id}/read")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<Void>> markNotificationRead(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        customerService.markNotificationRead(id, user);
+        return ResponseEntity.ok(ApiResponse.ok("Notification marked as read."));
+    }
+
     @PutMapping("/notifications/read")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<List<NotificationResponse>>> markNotificationsRead(
@@ -304,8 +314,12 @@ public class CustomerController {
 
     @GetMapping("/invoices")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public ResponseEntity<ApiResponse<List<InvoiceResponse>>> listInvoices(@AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(customerService.listInvoices(user)));
+    public ResponseEntity<ApiResponse<List<InvoiceResponse>>> listInvoices(
+            @AuthenticationPrincipal User user,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "page", defaultValue = "1") int page,
+            @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.listInvoices(user, status, page, pageSize)));
     }
 
     @GetMapping("/invoices/{id}")

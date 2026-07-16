@@ -53,8 +53,9 @@ public class StaffController {
 
     @GetMapping("/tasks/summary")
     public ResponseEntity<ApiResponse<HousekeepingSummaryResponse>> getTaskSummary(
-            @AuthenticationPrincipal User user) {
-        return ResponseEntity.ok(ApiResponse.ok(staffService.getTaskSummary(user)));
+            @AuthenticationPrincipal User user,
+            @RequestParam(value = "propertyId", required = false) String propertyId) {
+        return ResponseEntity.ok(ApiResponse.ok(staffService.getTaskSummary(user, propertyId)));
     }
 
     @GetMapping("/notifications")

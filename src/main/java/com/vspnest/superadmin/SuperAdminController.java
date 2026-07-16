@@ -83,7 +83,7 @@ public class SuperAdminController {
     }
 
     @PostMapping(value = "/properties/upload-gallery", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ApiResponse<List<ImageUploadResponse>>> uploadGallery(@AuthenticationPrincipal User user, @RequestPart("files[]") MultipartFile[] files) {
+    public ResponseEntity<ApiResponse<List<ImageUploadResponse>>> uploadGallery(@AuthenticationPrincipal User user, @RequestPart("files") MultipartFile[] files) {
         return ResponseEntity.ok(ApiResponse.ok(superAdminService.uploadGallery(user, files)));
     }
 

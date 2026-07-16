@@ -219,6 +219,7 @@ public class CustomerService {
 
     private BookingResponse toBookingResponse(Booking b) {
         Property property = b.getProperty();
+        User bookingUser = b.getUser();
         String couponCode = null;
         if (b.getCouponId() != null) {
             couponCode = couponRepository.findById(b.getCouponId()).map(Coupon::getCode).orElse(null);
@@ -233,6 +234,9 @@ public class CustomerService {
                 .propertyId(String.valueOf(property.getId()))
                 .propertyName(property.getName())
                 .propertyImage(primaryImage(property))
+                .guestName(bookingUser != null ? bookingUser.getName() : null)
+                .guestEmail(bookingUser != null ? bookingUser.getEmail() : null)
+                .guestPhone(bookingUser != null ? bookingUser.getPhone() : null)
                 .checkInDate(b.getCheckInDate() != null ? b.getCheckInDate().format(DATE_FMT) : null)
                 .checkOutDate(b.getCheckOutDate() != null ? b.getCheckOutDate().format(DATE_FMT) : null)
                 .guestsCount(b.getGuestsCount())
@@ -241,6 +245,7 @@ public class CustomerService {
                 .specialRequests(b.getSpecialRequests())
                 .discountAmount(b.getDiscountAmount())
                 .couponCode(couponCode)
+                .otaPlatform(b.getOtaPlatform())
                 .createdAt(b.getCreatedAt() != null ? b.getCreatedAt().format(ISO_FMT) : null)
                 .updatedAt(b.getUpdatedAt() != null ? b.getUpdatedAt().format(ISO_FMT) : null)
                 .paymentStatus(paymentStatus)
@@ -701,6 +706,18 @@ public class CustomerService {
     }
 
     @Transactional
+    public void markNotificationRead(String id, User user) {
+        Long tenantId = getTenantId(user);
+        Notification notification = notificationRepository.findById(parseId(id, "Notification"))
+                .orElseThrow(() -> new ResourceNotFoundException("Notification with ID " + id + " not found."));
+        if (!notification.getUser().getId().equals(user.getId()) || !notification.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Notification with ID " + id + " not found.");
+        }
+        notification.setIsRead(true);
+        notificationRepository.save(notification);
+    }
+
+    @Transactional
     public List<NotificationResponse> markNotificationsRead(User user) {
         Long tenantId = getTenantId(user);
         List<Notification> notifications = notificationRepository.findByUserIdAndIsReadFalseAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId);
@@ -970,9 +987,12 @@ public class CustomerService {
 
     // ==================== Invoices ====================
 
-    public List<InvoiceResponse> listInvoices(User user) {
+    public List<InvoiceResponse> listInvoices(User user, String status, int page, int pageSize) {
         Long tenantId = getTenantId(user);
         return invoiceRepository.findByUserIdAndSuperAdminIdOrderByCreatedAtDesc(user.getId(), tenantId).stream()
+                .filter(inv -> status == null || inv.getStatus().name().equalsIgnoreCase(status))
+                .skip((long) (page - 1) * pageSize)
+                .limit(pageSize)
                 .map(this::toInvoiceResponse)
                 .collect(Collectors.toList());
     }

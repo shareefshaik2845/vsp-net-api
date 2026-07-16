@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 @Data
 @Builder
@@ -25,4 +26,6 @@ public class DashboardResponse {
     private Integer reviewsCount;
     private List<CalendarEvent> upcomingEvents;
     private List<ActivityItem> recentActivity;
+    private List<Map<String, Object>> salesChart;
+    private List<Map<String, Object>> metricsInsights;
 }

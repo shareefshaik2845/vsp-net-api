@@ -7,9 +7,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 
 @Service
@@ -40,10 +42,12 @@ public class FileStorageService {
         try {
             Files.createDirectories(targetDir);
             Path targetPath = targetDir.resolve(uniqueName);
-            file.transferTo(targetPath.toFile());
+            try (InputStream in = file.getInputStream()) {
+                Files.copy(in, targetPath, StandardCopyOption.REPLACE_EXISTING);
+            }
             log.info("Stored file: {} -> {}", originalName, targetPath);
         } catch (IOException e) {
-            throw new RuntimeException("Could not store file: " + originalName, e);
+            throw new RuntimeException("Could not store file: " + originalName + " - " + e.getMessage(), e);
         }
 
         String urlPath = "/uploads/";
