@@ -58,6 +58,10 @@ import java.util.stream.Collectors;
 public class SuperAdminService {
 
     private static final DateTimeFormatter ISO_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'");
+
+    private static final Set<String> SYSTEM_ROLE_IDS = Set.of(
+            "SUPER_ADMIN", "ADMIN", "STAFF", "ACCOUNTANT", "CUSTOMER"
+    );
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     private final PropertyRepository propertyRepository;
@@ -905,7 +909,7 @@ public class SuperAdminService {
     public RoleResponse getRole(User user, String id) {
         RoleDefinition role = roleDefinitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role", "id", id));
-        if (!Boolean.TRUE.equals(role.getIsSystem()) && role.getSuperAdminId() != null) {
+        if (!Boolean.TRUE.equals(role.getIsSystem()) && !SYSTEM_ROLE_IDS.contains(role.getId()) && role.getSuperAdminId() != null) {
             Long tenantId = getTenantId(user);
             if (!tenantId.equals(role.getSuperAdminId())) {
                 throw new AccessDeniedException("Role does not belong to this tenant");
@@ -919,13 +923,17 @@ public class SuperAdminService {
         RoleDefinition role = roleDefinitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Role", "id", id));
 
-        boolean isSystem = Boolean.TRUE.equals(role.getIsSystem());
+        boolean isSystem = Boolean.TRUE.equals(role.getIsSystem()) || SYSTEM_ROLE_IDS.contains(role.getId());
 
         if (!isSystem && role.getSuperAdminId() != null) {
             Long tenantId = getTenantId(user);
             if (!tenantId.equals(role.getSuperAdminId())) {
                 throw new AccessDeniedException("Role does not belong to this tenant");
             }
+        }
+
+        if (isSystem && role.getSuperAdminId() != null) {
+            role.setSuperAdminId(null);
         }
 
         String dn = request.getDisplayName();
