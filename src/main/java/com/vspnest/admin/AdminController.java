@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/admin")
@@ -222,5 +223,56 @@ public class AdminController {
     public ResponseEntity<ApiResponse<Void>> deleteNotification(@PathVariable String id, @AuthenticationPrincipal User user) {
         adminService.deleteNotification(id, user);
         return ResponseEntity.ok(ApiResponse.ok("Notification " + id + " has been deleted."));
+    }
+
+    // ==================== Concierge Management ====================
+
+    @GetMapping("/concierge")
+    public ResponseEntity<ApiResponse<List<ConciergeAdminResponse>>> getConciergeRequests(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String type) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(adminService.listConciergeRequests(user, status, type)));
+    }
+
+    @PutMapping("/concierge/{id}/status")
+    public ResponseEntity<ApiResponse<ConciergeAdminResponse>> updateConciergeStatus(
+            @PathVariable String id,
+            @Valid @RequestBody ConciergeStatusUpdateRequest request,
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(adminService.updateConciergeStatus(user, id, request),
+                        "Concierge request status updated."));
+    }
+
+    @PutMapping("/concierge/{id}/assign")
+    public ResponseEntity<ApiResponse<ConciergeAdminResponse>> assignConciergeStaff(
+            @PathVariable String id,
+            @Valid @RequestBody ConciergeAssignRequest request,
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(adminService.assignConciergeStaff(user, id, request),
+                        "Staff assigned to concierge request."));
+    }
+
+    @PutMapping("/concierge/{id}/notes")
+    public ResponseEntity<ApiResponse<ConciergeAdminResponse>> updateConciergeNotes(
+            @PathVariable String id,
+            @Valid @RequestBody ConciergeNotesRequest request,
+            @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(adminService.updateConciergeNotes(user, id, request),
+                        "Concierge notes updated."));
+    }
+
+    @GetMapping("/staff")
+    public ResponseEntity<ApiResponse<List<UserListItem>>> getStaffUsers(
+            @AuthenticationPrincipal User user) {
+        List<User> staff = adminService.listStaffUsers(user);
+        List<UserListItem> items = staff.stream()
+                .map(s -> new UserListItem(String.valueOf(s.getId()), s.getName(), s.getEmail()))
+                .collect(Collectors.toList());
+        return ResponseEntity.ok(ApiResponse.ok(items));
     }
 }

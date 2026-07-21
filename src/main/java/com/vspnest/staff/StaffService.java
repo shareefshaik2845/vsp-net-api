@@ -2,7 +2,10 @@ package com.vspnest.staff;
 
 import com.vspnest.booking.Booking;
 import com.vspnest.booking.BookingRepository;
+import com.vspnest.common.exception.BadRequestException;
 import com.vspnest.common.exception.ResourceNotFoundException;
+import com.vspnest.concierge.ConciergeRequest;
+import com.vspnest.concierge.ConciergeRequestRepository;
 import com.vspnest.housekeeping.HousekeepingTask;
 import com.vspnest.housekeeping.HousekeepingTask.TaskStatus;
 import com.vspnest.housekeeping.HousekeepingTaskRepository;
@@ -50,6 +53,7 @@ public class StaffService {
     private final AppSettingsRepository appSettingsRepository;
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
+    private final ConciergeRequestRepository conciergeRequestRepository;
 
     // ==================== Tenant helpers ====================
 
@@ -396,6 +400,112 @@ public class StaffService {
                 .isActive(Boolean.TRUE.equals(property.getIsActive()))
                 .currentProperty(activePropertyId != null && activePropertyId.equals(property.getId()))
                 .build();
+    }
+
+    // ==================== Concierge ====================
+
+    @Transactional(readOnly = true)
+    public List<ConciergeStaffResponse> listAssignedConciergeRequests(User user, String status) {
+        Long tenantId = getTenantId(user);
+        List<ConciergeRequest> requests;
+
+        if (status != null && !status.isBlank()) {
+            ConciergeRequest.RequestStatus filterStatus;
+            try {
+                filterStatus = ConciergeRequest.RequestStatus.valueOf(status.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("Invalid status filter: " + status);
+            }
+            requests = conciergeRequestRepository
+                    .findByAssignedStaffIdAndSuperAdminIdAndStatus(user.getId(), tenantId, filterStatus);
+        } else {
+            requests = conciergeRequestRepository.findByAssignedStaffIdAndSuperAdminId(user.getId(), tenantId);
+        }
+
+        return requests.stream()
+                .map(this::toConciergeStaffResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public ConciergeStaffResponse updateConciergeStatus(User user, String id, ConciergeStaffStatusRequest request) {
+        Long tenantId = getTenantId(user);
+        ConciergeRequest concierge = conciergeRequestRepository.findById(parseConciergeId(id))
+                .orElseThrow(() -> new ResourceNotFoundException("Concierge request with ID " + id + " not found."));
+
+        if (!concierge.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
+        if (concierge.getAssignedStaff() == null || !concierge.getAssignedStaff().getId().equals(user.getId())) {
+            throw new BadRequestException("This request is not assigned to you.");
+        }
+
+        ConciergeRequest.RequestStatus newStatus;
+        try {
+            newStatus = ConciergeRequest.RequestStatus.valueOf(request.getStatus().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Invalid status: " + request.getStatus());
+        }
+
+        concierge.setStatus(newStatus);
+        concierge = conciergeRequestRepository.save(concierge);
+
+        Notification notification = Notification.builder()
+                .user(concierge.getUser())
+                .title("Concierge Update: " + newStatus.name())
+                .message("Your " + concierge.getRequestType().name().toLowerCase().replace('_', ' ')
+                        + " request has been updated: " + concierge.getDescription())
+                .type(Notification.NotificationType.INFO)
+                .isRead(false)
+                .referenceType("concierge")
+                .referenceId(concierge.getId())
+                .superAdminId(tenantId)
+                .build();
+        notificationRepository.save(notification);
+
+        return toConciergeStaffResponse(concierge);
+    }
+
+    @Transactional
+    public ConciergeStaffResponse updateConciergeNotes(User user, String id, ConciergeStaffNotesRequest request) {
+        Long tenantId = getTenantId(user);
+        ConciergeRequest concierge = conciergeRequestRepository.findById(parseConciergeId(id))
+                .orElseThrow(() -> new ResourceNotFoundException("Concierge request with ID " + id + " not found."));
+
+        if (!concierge.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
+        if (concierge.getAssignedStaff() == null || !concierge.getAssignedStaff().getId().equals(user.getId())) {
+            throw new BadRequestException("This request is not assigned to you.");
+        }
+
+        concierge.setStaffNotes(request.getNotes());
+        concierge = conciergeRequestRepository.save(concierge);
+
+        return toConciergeStaffResponse(concierge);
+    }
+
+    private ConciergeStaffResponse toConciergeStaffResponse(ConciergeRequest c) {
+        return ConciergeStaffResponse.builder()
+                .id(String.valueOf(c.getId()))
+                .userId(String.valueOf(c.getUser().getId()))
+                .userName(c.getUser().getName() != null ? c.getUser().getName() : "")
+                .requestType(c.getRequestType().name())
+                .description(c.getDescription())
+                .status(c.getStatus().name())
+                .preferredDateTime(c.getPreferredDateTime() != null ? c.getPreferredDateTime().format(ISO_FMT) : null)
+                .staffNotes(c.getStaffNotes())
+                .createdAt(c.getCreatedAt() != null ? c.getCreatedAt().format(ISO_FMT) : null)
+                .updatedAt(c.getUpdatedAt() != null ? c.getUpdatedAt().format(ISO_FMT) : null)
+                .build();
+    }
+
+    private Long parseConciergeId(String id) {
+        try {
+            return Long.parseLong(id);
+        } catch (NumberFormatException | NullPointerException e) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
     }
 
     private CheckoutItem toCheckoutItem(Booking booking) {

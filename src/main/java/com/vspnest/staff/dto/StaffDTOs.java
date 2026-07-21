@@ -107,4 +107,30 @@ public final class StaffDTOs {
         private String assignedStaff;
         private String notes;
     }
+
+    // ==================== Concierge ====================
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ConciergeStaffResponse {
+        private String id;
+        private String userId;
+        private String userName;
+        private String requestType;
+        private String description;
+        private String status;
+        private String preferredDateTime;
+        private String staffNotes;
+        private String createdAt;
+        private String updatedAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ConciergeStaffStatusRequest {
+        private String status;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ConciergeStaffNotesRequest {
+        private String notes;
+    }
 }

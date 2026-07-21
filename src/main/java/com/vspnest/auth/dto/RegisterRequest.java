@@ -28,4 +28,6 @@ public class RegisterRequest {
     private Role role;
 
     private Long superAdminId;
+
+    private String recoveryEmail;
 }
