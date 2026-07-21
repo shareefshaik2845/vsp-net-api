@@ -5,6 +5,7 @@ import com.vspnest.admin.dto.PropertyListItem;
 import com.vspnest.booking.Booking;
 import com.vspnest.booking.BookingRepository;
 import com.vspnest.booking.CalendarBlockRepository;
+import com.vspnest.concierge.ConciergeRequestRepository;
 import com.vspnest.coupon.CouponRepository;
 import com.vspnest.housekeeping.HousekeepingTaskRepository;
 import com.vspnest.notification.NotificationRepository;
@@ -48,6 +49,7 @@ class AdminServiceTest {
     @Mock private AppSettingsRepository appSettingsRepository;
     @Mock private UserRepository userRepository;
     @Mock private HousekeepingTaskRepository housekeepingTaskRepository;
+    @Mock private ConciergeRequestRepository conciergeRequestRepository;
     @Mock private PasswordEncoder passwordEncoder;
 
     private AdminService service;
@@ -60,7 +62,7 @@ class AdminServiceTest {
             propertyRepository, bookingRepository, calendarBlockRepository,
             pricingRuleRepository, couponRepository, otaConfigRepository,
             notificationRepository, appSettingsRepository, userRepository,
-            housekeepingTaskRepository, passwordEncoder
+            housekeepingTaskRepository, conciergeRequestRepository, passwordEncoder
         );
 
         testUser = User.builder()

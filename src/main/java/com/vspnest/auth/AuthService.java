@@ -139,7 +139,7 @@ public class AuthService {
     private AuthResponse.UserInfo mapToUserInfo(User user) {
         List<PermissionInfo> permissions = loadPermissions(user.getRole().name(), user.getTenantId());
         return AuthResponse.UserInfo.builder()
-                .id(user.getId())
+                .id(String.valueOf(user.getId()))
                 .name(user.getName())
                 .email(user.getEmail())
                 .phone(user.getPhone())

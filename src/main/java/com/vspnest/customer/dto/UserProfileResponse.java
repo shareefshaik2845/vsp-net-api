@@ -18,7 +18,7 @@ public class UserProfileResponse {
     private String phone;
     private String role;
     private String roleDisplayName;
-    private String avatar;
+    private String profileImageUrl;
     private String memberSince;
     private Integer totalBookings;
     private BigDecimal totalSpent;

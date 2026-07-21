@@ -106,4 +106,34 @@ public class StaffController {
             @RequestBody RoomStatusUpdateRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(staffService.updateHousekeepingStatus(user, id, request)));
     }
+
+    // ==================== Concierge ====================
+
+    @GetMapping("/concierge")
+    public ResponseEntity<ApiResponse<List<ConciergeStaffResponse>>> getAssignedConciergeRequests(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String status) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(staffService.listAssignedConciergeRequests(user, status)));
+    }
+
+    @PutMapping("/concierge/{id}/status")
+    public ResponseEntity<ApiResponse<ConciergeStaffResponse>> updateConciergeStatus(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id,
+            @RequestBody ConciergeStaffStatusRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(staffService.updateConciergeStatus(user, id, request),
+                        "Concierge request status updated."));
+    }
+
+    @PutMapping("/concierge/{id}/notes")
+    public ResponseEntity<ApiResponse<ConciergeStaffResponse>> updateConciergeNotes(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id,
+            @RequestBody ConciergeStaffNotesRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(staffService.updateConciergeNotes(user, id, request),
+                        "Concierge notes updated."));
+    }
 }

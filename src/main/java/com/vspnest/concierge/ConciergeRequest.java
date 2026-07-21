@@ -44,6 +44,13 @@ public class ConciergeRequest {
     @Column(name = "preferred_date_time")
     private LocalDateTime preferredDateTime;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assigned_staff_id")
+    private User assignedStaff;
+
+    @Column(name = "staff_notes", columnDefinition = "TEXT")
+    private String staffNotes;
+
     @Column(name = "super_admin_id", nullable = false)
     private Long superAdminId;
 

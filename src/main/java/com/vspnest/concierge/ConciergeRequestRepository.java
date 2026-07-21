@@ -11,4 +11,9 @@ public interface ConciergeRequestRepository extends JpaRepository<ConciergeReque
     List<ConciergeRequest> findByStatusAndSuperAdminId(ConciergeRequest.RequestStatus status, Long superAdminId);
 
     List<ConciergeRequest> findAllBySuperAdminId(Long superAdminId);
+
+    List<ConciergeRequest> findByAssignedStaffIdAndSuperAdminId(Long assignedStaffId, Long superAdminId);
+
+    List<ConciergeRequest> findByAssignedStaffIdAndSuperAdminIdAndStatus(
+            Long assignedStaffId, Long superAdminId, ConciergeRequest.RequestStatus status);
 }

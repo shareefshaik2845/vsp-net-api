@@ -229,6 +229,11 @@ public class CustomerService {
                 .map(p -> p.getPaymentStatus().name())
                 .orElse("PENDING");
 
+        int nights = 0;
+        if (b.getCheckInDate() != null && b.getCheckOutDate() != null) {
+            nights = (int) b.getCheckInDate().until(b.getCheckOutDate(), java.time.temporal.ChronoUnit.DAYS);
+        }
+
         return BookingResponse.builder()
                 .id(String.valueOf(b.getId()))
                 .propertyId(String.valueOf(property.getId()))
@@ -240,12 +245,21 @@ public class CustomerService {
                 .checkInDate(b.getCheckInDate() != null ? b.getCheckInDate().format(DATE_FMT) : null)
                 .checkOutDate(b.getCheckOutDate() != null ? b.getCheckOutDate().format(DATE_FMT) : null)
                 .guestsCount(b.getGuestsCount())
+                .nightsCount(nights)
+                .baseAmount(b.getTotalAmount() != null ? b.getTotalAmount().add(b.getDiscountAmount() != null ? b.getDiscountAmount() : BigDecimal.ZERO) : BigDecimal.ZERO)
+                .extraGuestAmount(BigDecimal.ZERO)
+                .cleaningAmount(BigDecimal.ZERO)
+                .discountAmount(b.getDiscountAmount())
+                .taxAmount(BigDecimal.ZERO)
                 .totalAmount(b.getTotalAmount())
+                .advancePaidAmount(b.getTotalAmount())
+                .balanceAmount(BigDecimal.ZERO)
                 .status(b.getStatus().name())
                 .specialRequests(b.getSpecialRequests())
-                .discountAmount(b.getDiscountAmount())
                 .couponCode(couponCode)
                 .otaPlatform(b.getOtaPlatform())
+                .cancellationReason(null)
+                .refundAmount(null)
                 .createdAt(b.getCreatedAt() != null ? b.getCreatedAt().format(ISO_FMT) : null)
                 .updatedAt(b.getUpdatedAt() != null ? b.getUpdatedAt().format(ISO_FMT) : null)
                 .paymentStatus(paymentStatus)
@@ -280,9 +294,9 @@ public class CustomerService {
     private ConciergeRequestResponse toConciergeResponse(ConciergeRequest c) {
         return ConciergeRequestResponse.builder()
                 .id(String.valueOf(c.getId()))
-                .requestType(c.getRequestType().name().toLowerCase())
+                .requestType(c.getRequestType().name())
                 .description(c.getDescription())
-                .status(c.getStatus().name().toLowerCase())
+                .status(c.getStatus().name())
                 .preferredDateTime(c.getPreferredDateTime() != null ? c.getPreferredDateTime().format(ISO_FMT) : null)
                 .createdAt(c.getCreatedAt() != null ? c.getCreatedAt().format(ISO_FMT) : null)
                 .updatedAt(c.getUpdatedAt() != null ? c.getUpdatedAt().format(ISO_FMT) : null)
@@ -424,15 +438,43 @@ public class CustomerService {
             throw new BadRequestException("Selected dates are not available. The property is booked or blocked during this period.");
         }
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
+        List<PricingRule> activeRules = pricingRuleRepository.findByPropertyIdAndSuperAdminId(property.getId(), tenantId).stream()
+                .filter(r -> Boolean.TRUE.equals(r.getIsActive()))
+                .collect(Collectors.toList());
+
+        int nights = (int) checkIn.until(checkOut, java.time.temporal.ChronoUnit.DAYS);
+        BigDecimal baseAmount = BigDecimal.ZERO;
+        BigDecimal subtotalMultiplied = BigDecimal.ZERO;
+
         LocalDate cursor = checkIn;
         while (cursor.isBefore(checkOut)) {
             boolean isWeekend = cursor.getDayOfWeek() == DayOfWeek.FRIDAY || cursor.getDayOfWeek() == DayOfWeek.SATURDAY;
             BigDecimal nightPrice = isWeekend ? property.getBasePriceWeekend() : property.getBasePriceWeekday();
             if (nightPrice == null) nightPrice = property.getPricePerNight();
-            totalAmount = totalAmount.add(nightPrice);
+            baseAmount = baseAmount.add(nightPrice);
+
+            String mmdd = String.format("%02d-%02d", cursor.getMonthValue(), cursor.getDayOfMonth());
+            BigDecimal multiplier = activeRules.stream()
+                    .filter(r -> isDateInRange(mmdd, r.getStartDate(), r.getEndDate()))
+                    .map(PricingRule::getMultiplier)
+                    .filter(m -> m != null)
+                    .max(Comparator.naturalOrder())
+                    .orElse(BigDecimal.ONE);
+            subtotalMultiplied = subtotalMultiplied.add(nightPrice.multiply(multiplier));
+
             cursor = cursor.plusDays(1);
         }
+
+        int guests = request.getGuestsCount() != null ? request.getGuestsCount() : 1;
+        int maxGuests = property.getMaxGuests() != null ? property.getMaxGuests() : 2;
+        BigDecimal extraGuestAmount = BigDecimal.ZERO;
+        if (guests > maxGuests && property.getExtraGuestCharge() != null) {
+            extraGuestAmount = property.getExtraGuestCharge()
+                    .multiply(BigDecimal.valueOf(guests - maxGuests))
+                    .multiply(BigDecimal.valueOf(nights));
+        }
+
+        BigDecimal cleaningFee = property.getCleaningFee() != null ? property.getCleaningFee() : BigDecimal.ZERO;
 
         BigDecimal discountAmount = BigDecimal.ZERO;
         Long couponId = null;
@@ -442,20 +484,36 @@ public class CustomerService {
             if (couponOpt.isPresent()) {
                 Coupon coupon = couponOpt.get();
                 if (Boolean.TRUE.equals(coupon.getIsActive())
-                        && (coupon.getMinBookingAmount() == null || totalAmount.compareTo(coupon.getMinBookingAmount()) >= 0)) {
-                    discountAmount = computeDiscount(coupon, totalAmount);
+                        && (coupon.getMinBookingAmount() == null || subtotalMultiplied.compareTo(coupon.getMinBookingAmount()) >= 0)) {
+                    discountAmount = computeDiscount(coupon, subtotalMultiplied);
                     couponId = coupon.getId();
                 }
             }
         }
+
+        BigDecimal taxableAmount = subtotalMultiplied.add(extraGuestAmount).add(cleaningFee).subtract(discountAmount);
+        if (taxableAmount.compareTo(BigDecimal.ZERO) < 0) taxableAmount = BigDecimal.ZERO;
+
+        AppSettings settings = appSettingsRepository.findBySuperAdminId(tenantId)
+                .orElse(null);
+        int taxRatePct = settings != null && settings.getTaxRate() != null
+                ? settings.getTaxRate().intValue() : 18;
+        int depositRatePct = settings != null && settings.getDepositRate() != null
+                ? settings.getDepositRate().intValue() : 30;
+
+        BigDecimal taxAmount = taxableAmount.multiply(BigDecimal.valueOf(taxRatePct))
+                .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        BigDecimal totalAmount = taxableAmount.add(taxAmount);
+        BigDecimal advancePaidAmount = totalAmount.multiply(BigDecimal.valueOf(depositRatePct))
+                .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
 
         Booking booking = Booking.builder()
                 .user(user)
                 .property(property)
                 .checkInDate(checkIn)
                 .checkOutDate(checkOut)
-                .guestsCount(request.getGuestsCount())
-                .totalAmount(totalAmount.subtract(discountAmount))
+                .guestsCount(guests)
+                .totalAmount(totalAmount)
                 .status(Booking.BookingStatus.CONFIRMED)
                 .specialRequests(request.getSpecialRequests())
                 .couponId(couponId)
@@ -464,7 +522,31 @@ public class CustomerService {
                 .build();
 
         booking = bookingRepository.save(booking);
-        return toBookingResponse(booking);
+
+        BigDecimal balanceAmount = totalAmount.subtract(advancePaidAmount);
+        BookingResponse resp = toBookingResponse(booking);
+        resp.setNightsCount(nights);
+        resp.setBaseAmount(baseAmount);
+        resp.setExtraGuestAmount(extraGuestAmount);
+        resp.setCleaningAmount(cleaningFee);
+        resp.setTaxAmount(taxAmount);
+        resp.setAdvancePaidAmount(advancePaidAmount);
+        resp.setBalanceAmount(balanceAmount);
+        return resp;
+    }
+
+    private boolean isDateInRange(String mmdd, String rangeStart, String rangeEnd) {
+        try {
+            int cmpStart = mmdd.compareTo(rangeStart);
+            int cmpEnd = mmdd.compareTo(rangeEnd);
+            if (rangeStart.compareTo(rangeEnd) <= 0) {
+                return cmpStart >= 0 && cmpEnd <= 0;
+            } else {
+                return cmpStart >= 0 || cmpEnd <= 0;
+            }
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public Map<String, Object> listMyBookings(User user, String status, int page, int pageSize) {
@@ -660,7 +742,7 @@ public class CustomerService {
                 .phone(user.getPhone())
                 .role(user.getRole().name().toLowerCase())
                 .roleDisplayName(user.getRoleDisplayName())
-                .avatar(user.getProfileImageUrl())
+                .profileImageUrl(user.getProfileImageUrl())
                 .memberSince(user.getCreatedAt() != null ? user.getCreatedAt().format(ISO_FMT) : null)
                 .totalBookings(bookings.size())
                 .totalSpent(totalSpent)

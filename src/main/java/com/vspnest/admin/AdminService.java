@@ -7,6 +7,8 @@ import com.vspnest.booking.CalendarBlock;
 import com.vspnest.booking.CalendarBlockRepository;
 import com.vspnest.common.exception.BadRequestException;
 import com.vspnest.common.exception.ResourceNotFoundException;
+import com.vspnest.concierge.ConciergeRequest;
+import com.vspnest.concierge.ConciergeRequestRepository;
 import com.vspnest.coupon.Coupon;
 import com.vspnest.coupon.CouponRepository;
 import com.vspnest.housekeeping.HousekeepingTask;
@@ -64,6 +66,7 @@ public class AdminService {
     private final AppSettingsRepository appSettingsRepository;
     private final UserRepository userRepository;
     private final HousekeepingTaskRepository housekeepingTaskRepository;
+    private final ConciergeRequestRepository conciergeRequestRepository;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -830,6 +833,181 @@ public class AdminService {
                 .build();
 
         return userRepository.save(newUser);
+    }
+
+    // ==================== Concierge Management ====================
+
+    private ConciergeAdminResponse toConciergeAdminResponse(ConciergeRequest c) {
+        return ConciergeAdminResponse.builder()
+                .id(String.valueOf(c.getId()))
+                .userId(String.valueOf(c.getUser().getId()))
+                .userName(c.getUser().getName() != null ? c.getUser().getName() : "")
+                .userEmail(c.getUser().getEmail() != null ? c.getUser().getEmail() : "")
+                .userPhone(c.getUser().getPhone() != null ? c.getUser().getPhone() : "")
+                .bookingId(c.getBooking() != null ? String.valueOf(c.getBooking().getId()) : null)
+                .bookingRef(c.getBooking() != null ? c.getBooking().getProperty().getName() : null)
+                .requestType(c.getRequestType().name())
+                .description(c.getDescription())
+                .status(c.getStatus().name())
+                .preferredDateTime(c.getPreferredDateTime() != null ? c.getPreferredDateTime().format(ISO_FMT) : null)
+                .assignedStaffId(c.getAssignedStaff() != null ? String.valueOf(c.getAssignedStaff().getId()) : null)
+                .assignedStaffName(c.getAssignedStaff() != null ? c.getAssignedStaff().getName() : null)
+                .staffNotes(c.getStaffNotes())
+                .createdAt(c.getCreatedAt() != null ? c.getCreatedAt().format(ISO_FMT) : null)
+                .updatedAt(c.getUpdatedAt() != null ? c.getUpdatedAt().format(ISO_FMT) : null)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ConciergeAdminResponse> listConciergeRequests(User user, String status, String type) {
+        Long tenantId = getTenantId(user);
+        List<ConciergeRequest> requests;
+
+        if (status != null && !status.isBlank()) {
+            ConciergeRequest.RequestStatus filterStatus;
+            try {
+                filterStatus = ConciergeRequest.RequestStatus.valueOf(status.toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("Invalid status filter: " + status);
+            }
+            requests = conciergeRequestRepository.findByStatusAndSuperAdminId(filterStatus, tenantId);
+        } else {
+            requests = conciergeRequestRepository.findAllBySuperAdminId(tenantId);
+        }
+
+        if (type != null && !type.isBlank()) {
+            requests = requests.stream()
+                    .filter(r -> r.getRequestType().name().equalsIgnoreCase(type))
+                    .collect(Collectors.toList());
+        }
+
+        return requests.stream()
+                .map(this::toConciergeAdminResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public ConciergeAdminResponse updateConciergeStatus(User user, String id, ConciergeStatusUpdateRequest request) {
+        Long tenantId = getTenantId(user);
+        ConciergeRequest concierge = conciergeRequestRepository.findById(parseId(id))
+                .orElseThrow(() -> new ResourceNotFoundException("Concierge request with ID " + id + " not found."));
+
+        if (!concierge.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
+
+        ConciergeRequest.RequestStatus newStatus;
+        try {
+            newStatus = ConciergeRequest.RequestStatus.valueOf(request.getStatus().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Invalid status: " + request.getStatus());
+        }
+
+        concierge.setStatus(newStatus);
+        concierge = conciergeRequestRepository.save(concierge);
+
+        createConciergeNotification(concierge, newStatus, user);
+
+        return toConciergeAdminResponse(concierge);
+    }
+
+    @Transactional
+    public ConciergeAdminResponse assignConciergeStaff(User user, String id, ConciergeAssignRequest request) {
+        Long tenantId = getTenantId(user);
+        ConciergeRequest concierge = conciergeRequestRepository.findById(parseId(id))
+                .orElseThrow(() -> new ResourceNotFoundException("Concierge request with ID " + id + " not found."));
+
+        if (!concierge.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
+
+        User staff = userRepository.findById(request.getStaffId())
+                .orElseThrow(() -> new ResourceNotFoundException("Staff with ID " + request.getStaffId() + " not found."));
+
+        if (!staff.getSuperAdminId().equals(tenantId)) {
+            throw new BadRequestException("Staff does not belong to your organization.");
+        }
+
+        concierge.setAssignedStaff(staff);
+        if (concierge.getStatus() == ConciergeRequest.RequestStatus.PENDING) {
+            concierge.setStatus(ConciergeRequest.RequestStatus.IN_PROGRESS);
+        }
+        concierge = conciergeRequestRepository.save(concierge);
+
+        createNotification(
+                "New Concierge Assignment",
+                "You have been assigned to handle: " + concierge.getDescription(),
+                Notification.NotificationType.INFO,
+                "concierge",
+                concierge.getId(),
+                staff,
+                tenantId);
+
+        return toConciergeAdminResponse(concierge);
+    }
+
+    @Transactional
+    public ConciergeAdminResponse updateConciergeNotes(User user, String id, ConciergeNotesRequest request) {
+        Long tenantId = getTenantId(user);
+        ConciergeRequest concierge = conciergeRequestRepository.findById(parseId(id))
+                .orElseThrow(() -> new ResourceNotFoundException("Concierge request with ID " + id + " not found."));
+
+        if (!concierge.getSuperAdminId().equals(tenantId)) {
+            throw new ResourceNotFoundException("Concierge request with ID " + id + " not found.");
+        }
+
+        concierge.setStaffNotes(request.getNotes());
+        concierge = conciergeRequestRepository.save(concierge);
+
+        return toConciergeAdminResponse(concierge);
+    }
+
+    @Transactional(readOnly = true)
+    public List<User> listStaffUsers(User user) {
+        Long tenantId = getTenantId(user);
+        return userRepository.findByRoleAndSuperAdminId(Role.STAFF, tenantId);
+    }
+
+    private void createConciergeNotification(ConciergeRequest concierge, ConciergeRequest.RequestStatus newStatus, User admin) {
+        String title;
+        String message;
+        switch (newStatus) {
+            case IN_PROGRESS:
+                title = "Concierge Request In Progress";
+                message = "Your " + concierge.getRequestType().name().toLowerCase().replace('_', ' ')
+                        + " request is being processed: " + concierge.getDescription();
+                break;
+            case COMPLETED:
+                title = "Concierge Request Completed";
+                message = "Your " + concierge.getRequestType().name().toLowerCase().replace('_', ' ')
+                        + " request has been completed: " + concierge.getDescription();
+                break;
+            case CANCELLED:
+                title = "Concierge Request Cancelled";
+                message = "Your " + concierge.getRequestType().name().toLowerCase().replace('_', ' ')
+                        + " request has been cancelled: " + concierge.getDescription();
+                break;
+            default:
+                return;
+        }
+
+        createNotification(title, message, Notification.NotificationType.INFO,
+                "concierge", concierge.getId(), concierge.getUser(), getTenantId(admin));
+    }
+
+    private void createNotification(String title, String message, Notification.NotificationType type,
+                                     String referenceType, Long referenceId, User user, Long tenantId) {
+        Notification notification = Notification.builder()
+                .user(user)
+                .title(title)
+                .message(message)
+                .type(type)
+                .isRead(false)
+                .referenceType(referenceType)
+                .referenceId(referenceId)
+                .superAdminId(tenantId)
+                .build();
+        notificationRepository.save(notification);
     }
 
     private User resolveSystemUser(User user) {
